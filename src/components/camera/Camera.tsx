@@ -1,14 +1,9 @@
 import { Ionicons } from "@expo/vector-icons";
+import * as ImagePicker from "expo-image-picker";
+import { Alert } from "react-native";
 import { CameraView, CameraType, useCameraPermissions } from "expo-camera";
 import { useRef, useState } from "react";
-import {
-  Button,
-  Image,
-  StyleSheet,
-  Text,
-  TouchableOpacity,
-  View,
-} from "react-native";
+import { StyleSheet, Text, TouchableOpacity, View } from "react-native";
 
 import { s, vs } from "react-native-size-matters";
 import Entypo from "@expo/vector-icons/Entypo";
@@ -24,7 +19,6 @@ import PermissionFallback from "../PermissionFallback";
 interface CameraProps {
   setIsCameraOpen: React.Dispatch<React.SetStateAction<boolean>>;
 }
-
 export default function Camera({ setIsCameraOpen }: CameraProps) {
   const { latitude, longitude, errorMsg } = useLocation();
   const [facing, setFacing] = useState<CameraType>("back");
@@ -35,11 +29,13 @@ export default function Camera({ setIsCameraOpen }: CameraProps) {
   const cameraRef = useRef<CameraView | null>(null);
   const [isScanning, setIsScanning] = useState(false);
 
+  // Handle permissions
   if (!permission) {
     // Camera permissions are still loading.
     return <View />;
   }
 
+  // If permissions are not granted, show the fallback UI with a button to request permissions again
   if (!permission.granted) {
     return (
       <PermissionFallback
@@ -52,14 +48,17 @@ export default function Camera({ setIsCameraOpen }: CameraProps) {
     );
   }
 
+  // Toggle between front and back camera
   function toggleCameraFacing() {
     setFacing((current) => (current === "back" ? "front" : "back"));
   }
 
+  // Toggle torch on/off
   const toggleEnableTourch = () => {
     setTourchOn(!tourchOn);
   };
 
+  // Take photo function
   const handleTakePhoto = async () => {
     if (cameraRef.current && photos.length < 3) {
       const options = { quality: 1, base64: true, exif: false };
@@ -72,18 +71,17 @@ export default function Camera({ setIsCameraOpen }: CameraProps) {
     }
   };
 
+  // Remove photo function
   const handleRemovePhoto = (index: number) => {
     setPhotos((prev) => prev.filter((_, i) => i !== index));
   };
 
-  // if (photos) {
-  //   return <ImagePreview photo={photos} handleRetake={handleRetakePhoto} />;
-  // }
-
+  // Press scan function - navigates to scanning screen and passes photos and location
   const pressScan = () => {
     setIsScanning(true);
   };
 
+  // If scanning, show the scanning screen with the photos and location
   if (isScanning) {
     if (photos.length === 0) return null;
 
@@ -99,6 +97,45 @@ export default function Camera({ setIsCameraOpen }: CameraProps) {
       />
     );
   }
+
+  // Image picker function
+
+  const pickFromGallery = async () => {
+    const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
+
+    if (status !== "granted") {
+      Alert.alert("Permission required", "Gallery access is needed.");
+      return;
+    }
+
+    const remainingSlots = 3 - photos.length;
+    if (remainingSlots <= 0) {
+      Alert.alert("Limit reached", "You can only select up to 3 images.");
+      return;
+    }
+
+    const result = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ["images"],
+      allowsMultipleSelection: true,
+      selectionLimit: remainingSlots, // if unsupported, it’ll be ignored safely
+      quality: 1,
+      base64: true,
+    });
+
+    if (result.canceled) return;
+
+    // keep only assets that actually have base64 (like your demo)
+    const validAssets = result.assets.filter((a) => a.base64);
+
+    // map them into your photos shape
+    const newPhotos = validAssets.map((a) => ({
+      uri: a.uri,
+      base64: a.base64!, // safe because we filtered
+    }));
+
+    // merge into existing photos, capped at 3
+    setPhotos((prev) => [...prev, ...newPhotos].slice(0, 3));
+  };
 
   return (
     <>
@@ -177,7 +214,7 @@ export default function Camera({ setIsCameraOpen }: CameraProps) {
         </View>
         <View style={styles.buttonContainer}>
           <View>
-            <TouchableOpacity onPress={() => setIsImagePicked(!isImagePicked)}>
+            <TouchableOpacity onPress={pickFromGallery}>
               <Ionicons name="image" size={38} color={AppColors.button} />
             </TouchableOpacity>
           </View>
