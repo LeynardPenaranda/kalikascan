@@ -1,0 +1,55 @@
+{
+  "project_info": {
+    "project_number": "305535942522",
+    "project_id": "kalikascan",
+    "storage_bucket": "kalikascan.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:305535942522:android:df0e22b61e45ed896560c3",
+        "android_client_info": {
+          "package_name": "com.leynard.penaranda.KalikaScan"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "305535942522-i7jst6toqemgnhmmvltgdkdt3cqpmcr4.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.leynard.penaranda.KalikaScan",
+            "certificate_hash": "5e8f16062ea3cd2c4a0d547876baa6f38cabf625"
+          }
+        },
+        {
+          "client_id": "305535942522-kghvr82fjq4g7f5rhs3rlr2fq221fmpk.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.leynard.penaranda.KalikaScan",
+            "certificate_hash": "b49487d34fc780c7757b760af44ddaa2beab3f66"
+          }
+        },
+        {
+          "client_id": "305535942522-8r818450geemiru950vdh7k9fm8muejn.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAzNzFyOIrjDfAgGe8JhkCeZhxc7X5kwBc"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "305535942522-8r818450geemiru950vdh7k9fm8muejn.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
