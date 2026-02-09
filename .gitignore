@@ -30,9 +30,6 @@ yarn-error.log*
 # Windows
 Thumbs.db
 
-# Firebase / Google keys
-google-services.json
-GoogleService-Info.plist
 
 # EAS
 *.keystore

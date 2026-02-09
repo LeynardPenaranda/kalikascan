@@ -1,4 +1,4 @@
-import { FC, useEffect } from "react";
+import { FC, useEffect, useRef } from "react";
 import { StyleSheet, View, Text, ActivityIndicator } from "react-native";
 import AutoImageScroller from "./AutoScrollingPlantList";
 import { vs } from "react-native-size-matters";
@@ -13,7 +13,7 @@ import { useNavigation } from "@react-navigation/native";
 
 interface Props {
   imagesUri: string[];
-  imagesBase64: string[]; // not used anymore for API
+  imagesBase64: string[];
   userLocation: { latitude: number; longitude: number };
 }
 
@@ -26,24 +26,29 @@ const ScanningScreen: FC<Props> = ({
   const navigation = useNavigation<any>();
 
   const { uid } = useSelector((s: RootState) => s.userSlice);
-  const { status, error } = useSelector((s: RootState) => s.scanImagesSlice);
+  const { status, error, lastScan, activeRunId } = useSelector(
+    (s: RootState) => s.scanImagesSlice,
+  );
 
-  // 🔵 Start scan (fresh every time you enter this screen)
+  // ✅ unique run id for THIS screen mount
+  const myRunId = useRef<string>(
+    `${Date.now()}-${Math.random().toString(16).slice(2)}`,
+  ).current;
+
   useEffect(() => {
     const start = async () => {
       if (!uid) return;
       if (!imagesUri?.length) return;
 
-      // ✅ reset redux + persisted scan slice so it won't auto-navigate
       dispatch(resetScanState());
       await dispatch(resetScanPersisted()).unwrap();
 
-      // ✅ start new scan
       dispatch(
         runPlantScan({
           uid,
           imagesUri,
           location: userLocation,
+          runId: myRunId, //  pass runId
         }),
       );
     };
@@ -51,15 +56,17 @@ const ScanningScreen: FC<Props> = ({
     start();
   }, [uid]);
 
-  // 🟢 Navigate when finished
   useEffect(() => {
-    if (status === "succeeded") {
+    //  only navigate if:
+    // 1) succeeded
+    // 2) the succeeded scan belongs to THIS runId
+    if (status === "succeeded" && lastScan?.runId === myRunId) {
       navigation.reset({
         index: 0,
         routes: [{ name: "ResultScreen" }],
       });
     }
-  }, [status]);
+  }, [status, lastScan?.runId]);
 
   return (
     <View style={styles.container}>
@@ -74,7 +81,7 @@ const ScanningScreen: FC<Props> = ({
           <>
             <ActivityIndicator size="large" color="white" />
             <Text style={styles.subtitle}>
-              Uploading photos + analyzing… 🌿
+              Uploading photos + Identifying… 🌿
             </Text>
           </>
         ) : status === "failed" ? (

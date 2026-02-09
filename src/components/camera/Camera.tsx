@@ -1,15 +1,15 @@
 import { Ionicons } from "@expo/vector-icons";
 import * as ImagePicker from "expo-image-picker";
-import { Alert } from "react-native";
+import { ActivityIndicator, Alert } from "react-native";
 import { CameraView, CameraType, useCameraPermissions } from "expo-camera";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { StyleSheet, Text, TouchableOpacity, View } from "react-native";
-
+import { Gesture, GestureDetector } from "react-native-gesture-handler";
+import * as MediaLibrary from "expo-media-library";
 import { s, vs } from "react-native-size-matters";
 import Entypo from "@expo/vector-icons/Entypo";
 import MaterialIcons from "@expo/vector-icons/MaterialIcons";
 import { AppColors } from "../../styles/colors";
-import ImagePickerExample from "./CameraImagePicker";
 import ZoomablePhotoPreview from "./ZoomablePhotoPreview";
 import AppheaderText from "../ui/AppheaderText";
 import ScanningScreen from "./ScanningScreen";
@@ -17,6 +17,8 @@ import useLocation from "../../hooks/useLocation";
 import PermissionFallback from "../PermissionFallback";
 import LocationPickerModal from "./LocationPickerModal";
 import ActionAlert from "../ui/ActionAlert";
+import { useSelector } from "react-redux";
+import { RootState } from "../../store/store";
 
 interface CameraProps {
   setIsCameraOpen: React.Dispatch<React.SetStateAction<boolean>>;
@@ -35,6 +37,60 @@ export default function Camera({ setIsCameraOpen }: CameraProps) {
   const [pickedLocation, setPickedLocation] = useState<LatLng | null>(null);
   const [isLocationModalOpen, setIsLocationModalOpen] = useState(false);
   const [showLocationAlert, setShowLocationAlert] = useState(false);
+  const [isOpeningMap, setIsOpeningMap] = useState(false);
+  const [openingImage, setOpeningImage] = useState(false);
+  const [requiresPickedLocation, setRequiresPickedLocation] = useState(false);
+  const [mediaPerm, setMediaPerm] =
+    useState<MediaLibrary.PermissionResponse | null>(null);
+  const [zoom, setZoom] = useState(0);
+  const zoomStart = useRef(0);
+
+  const autoSaveToGallery = useSelector(
+    (state: RootState) => state.settingsSlice.autoSaveToGallery,
+  );
+
+  useEffect(() => {
+    if (isLocationModalOpen) setIsOpeningMap(false);
+  }, [isLocationModalOpen]);
+
+  useEffect(() => {
+    let mounted = true;
+
+    (async () => {
+      if (!autoSaveToGallery) {
+        if (mounted) setMediaPerm(null);
+        return;
+      }
+
+      // silent check first (won't open Photos UI)
+      const current = await MediaLibrary.getPermissionsAsync();
+      if (mounted) setMediaPerm(current);
+
+      // request only if not granted yet
+      if (current.status !== "granted") {
+        const asked = await MediaLibrary.requestPermissionsAsync();
+        if (mounted) setMediaPerm(asked);
+      }
+    })();
+
+    return () => {
+      mounted = false;
+    };
+  }, [autoSaveToGallery]);
+
+  const clamp = (v: number, min: number, max: number) =>
+    Math.min(max, Math.max(min, v));
+
+  const pinchGesture = Gesture.Pinch()
+    .runOnJS(true)
+    .onBegin(() => {
+      zoomStart.current = zoom;
+    })
+    .onUpdate((e) => {
+      // e.scale starts at 1.0
+      const next = clamp(zoomStart.current + (e.scale - 1) * 0.35, 0, 1);
+      setZoom(next);
+    });
 
   // Handle permissions
   if (!permission) {
@@ -68,8 +124,26 @@ export default function Camera({ setIsCameraOpen }: CameraProps) {
   // Take photo function
   const handleTakePhoto = async () => {
     if (cameraRef.current && photos.length < 3) {
-      const options = { quality: 1, base64: true, exif: false };
+      const options = { quality: 0.5, base64: true, exif: false };
       const newPhoto = await cameraRef.current.takePictureAsync(options);
+
+      // ✅ auto save to gallery if setting is ON
+      if (autoSaveToGallery) {
+        if (mediaPerm?.status === "granted") {
+          const asset = await MediaLibrary.createAssetAsync(newPhoto.uri);
+          const albumName = "KalikaScan";
+          const album = await MediaLibrary.getAlbumAsync(albumName);
+
+          if (!album)
+            await MediaLibrary.createAlbumAsync(albumName, asset, false);
+          else await MediaLibrary.addAssetsToAlbumAsync([asset], album, false);
+        } else {
+          Alert.alert(
+            "Can’t save to gallery",
+            "Please allow Photos permission in Settings to enable auto-save.",
+          );
+        }
+      }
 
       setPhotos((prev) => [
         ...prev,
@@ -83,8 +157,39 @@ export default function Camera({ setIsCameraOpen }: CameraProps) {
     setPhotos((prev) => prev.filter((_, i) => i !== index));
   };
 
+  const getFinalLocation = () => {
+    // Gallery scans MUST use picked location
+    if (requiresPickedLocation) return pickedLocation;
+
+    // Camera scans can use picked OR GPS
+    if (pickedLocation) return pickedLocation;
+    if (latitude && longitude) return { latitude, longitude };
+
+    return null;
+  };
+
   // Press scan function - navigates to scanning screen and passes photos and location
   const pressScan = () => {
+    //  If gallery images, force picking a location
+    if (requiresPickedLocation && !pickedLocation) {
+      setIsLocationModalOpen(true);
+      Alert.alert(
+        "Pick a location",
+        "Please tap the map and confirm a location before scanning.",
+      );
+      return;
+    }
+
+    const finalLocation = getFinalLocation();
+
+    if (!finalLocation) {
+      Alert.alert(
+        "Location not ready",
+        "Please wait for GPS or choose a location.",
+      );
+      return;
+    }
+
     setIsScanning(true);
   };
 
@@ -92,64 +197,95 @@ export default function Camera({ setIsCameraOpen }: CameraProps) {
   if (isScanning) {
     if (photos.length === 0) return null;
 
-    // Map both arrays
     const imageUris = photos.map((p) => p.uri);
     const imageBase64 = photos.map((p) => p.base64);
 
+    const finalLocation = getFinalLocation();
+
+    if (!finalLocation) {
+      Alert.alert("Location not ready", "Please pick a location first.");
+      setIsScanning(false);
+      return null;
+    }
+
     return (
       <ScanningScreen
-        imagesUri={imageUris} // For display
-        imagesBase64={imageBase64} // For API
-        userLocation={pickedLocation ?? { latitude, longitude }} // Use picked location if available, otherwise use current location
+        imagesUri={imageUris}
+        imagesBase64={imageBase64}
+        userLocation={finalLocation}
       />
     );
   }
 
+  const showOpeningMapMessage = () => {
+    setIsOpeningMap(true);
+    // fallback in case modal takes time or fails
+    setTimeout(() => setIsOpeningMap(false), 2000);
+  };
+
   // Image picker function
-
   const pickFromGallery = async () => {
-    // wait for location check
-    if (isLoading) return;
+    if (openingImage) return; // prevents double tap
+    setOpeningImage(true);
 
-    // show your custom alert if location is not usable
-    if (servicesDisabled || permissionDenied) {
-      setShowLocationAlert(true);
-      return;
+    try {
+      // wait for location check
+      if (isLoading) return;
+
+      if (servicesDisabled || permissionDenied) {
+        setShowLocationAlert(true);
+        return;
+      }
+
+      if (!latitude || !longitude) {
+        Alert.alert("Getting location…", "Please wait a moment and try again.");
+        return;
+      }
+
+      const { status } =
+        await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (status !== "granted") {
+        Alert.alert("Permission required", "Gallery access is needed.");
+        return;
+      }
+
+      const remainingSlots = 3 - photos.length;
+      if (remainingSlots <= 0) {
+        Alert.alert("Limit reached", "You can only select up to 3 images.");
+        return;
+      }
+
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ["images"],
+        allowsMultipleSelection: true,
+        selectionLimit: remainingSlots,
+        quality: 0.4,
+        base64: true,
+      });
+
+      if (result.canceled) return;
+
+      const validAssets = result.assets.filter((a) => a.base64);
+      const newPhotos = validAssets.map((a) => ({
+        uri: a.uri,
+        base64: a.base64!,
+      }));
+
+      setPhotos((prev) => [...prev, ...newPhotos].slice(0, 3));
+      setRequiresPickedLocation(true); // ✅ gallery scans need a chosen location
+      setPickedLocation(null); // optional: reset old picked location
+
+      // show message while opening the map modal
+      showOpeningMapMessage();
+
+      // open modal after a tiny delay so "Opening map..." can be seen
+      setTimeout(() => setIsLocationModalOpen(true), 150);
+    } catch (e) {
+      console.log("pickFromGallery error:", e);
+      Alert.alert("Error", "Something went wrong while opening your gallery.");
+    } finally {
+      setOpeningImage(false); // ✅ always resets
     }
-
-    const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
-    if (status !== "granted") {
-      Alert.alert("Permission required", "Gallery access is needed.");
-      return;
-    }
-
-    const remainingSlots = 3 - photos.length;
-    if (remainingSlots <= 0) {
-      Alert.alert("Limit reached", "You can only select up to 3 images.");
-      return;
-    }
-
-    const result = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ["images"],
-      allowsMultipleSelection: true,
-      selectionLimit: remainingSlots,
-      quality: 1,
-      base64: true,
-      // exif: true, // optional (see note below)
-    });
-
-    if (result.canceled) return;
-
-    const validAssets = result.assets.filter((a) => a.base64);
-    const newPhotos = validAssets.map((a) => ({
-      uri: a.uri,
-      base64: a.base64!,
-    }));
-
-    setPhotos((prev) => [...prev, ...newPhotos].slice(0, 3));
-
-    // Ask user to pin location for the selected images
-    setIsLocationModalOpen(true);
   };
 
   return (
@@ -200,12 +336,17 @@ export default function Camera({ setIsCameraOpen }: CameraProps) {
         </View>
 
         <View style={styles.cameraViewContainer}>
-          <CameraView
-            style={styles.camera}
-            facing={facing}
-            ref={cameraRef}
-            enableTorch={tourchOn}
-          />
+          <GestureDetector gesture={pinchGesture}>
+            <View style={{ flex: 1 }}>
+              <CameraView
+                style={styles.camera}
+                facing={facing}
+                ref={cameraRef}
+                enableTorch={tourchOn}
+                zoom={zoom}
+              />
+            </View>
+          </GestureDetector>
 
           {/* Bottom photo preview boxes (3 slots) */}
           <View style={styles.photoPreviewContainer}>
@@ -229,8 +370,12 @@ export default function Camera({ setIsCameraOpen }: CameraProps) {
         </View>
         <View style={styles.buttonContainer}>
           <View>
-            <TouchableOpacity onPress={pickFromGallery}>
-              <Ionicons name="image" size={38} color={AppColors.button} />
+            <TouchableOpacity onPress={pickFromGallery} disabled={openingImage}>
+              {openingImage ? (
+                <ActivityIndicator color="#569033" />
+              ) : (
+                <Ionicons name="image" size={38} color={AppColors.button} />
+              )}
             </TouchableOpacity>
           </View>
           <View style={styles.outerContainerPressButton}>
@@ -276,12 +421,25 @@ export default function Camera({ setIsCameraOpen }: CameraProps) {
             latitudeDelta: 0.01,
             longitudeDelta: 0.01,
           }}
-          onCancel={() => setIsLocationModalOpen(false)}
           onConfirm={(coords) => {
             setPickedLocation(coords);
+            setRequiresPickedLocation(false);
             setIsLocationModalOpen(false);
+            setIsOpeningMap(false);
+          }}
+          onClose={() => {
+            setIsLocationModalOpen(false);
+            setIsOpeningMap(false);
           }}
         />
+        {isOpeningMap && (
+          <View style={styles.openingMapOverlay}>
+            <View style={styles.openingMapCard}>
+              <ActivityIndicator color="white" />
+              <Text style={styles.openingMapText}>Opening map…</Text>
+            </View>
+          </View>
+        )}
         <ActionAlert
           visible={showLocationAlert}
           title="Location needed for mapping"
@@ -397,5 +555,31 @@ const styles = StyleSheet.create({
     borderRadius: 8,
     justifyContent: "center",
     alignItems: "center",
+  },
+  openingMapOverlay: {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    zIndex: 9999,
+    justifyContent: "center",
+    alignItems: "center",
+  },
+
+  openingMapCard: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: s(10),
+    backgroundColor: "rgba(0,0,0,0.75)",
+    paddingHorizontal: s(16),
+    paddingVertical: s(12),
+    borderRadius: s(12),
+  },
+
+  openingMapText: {
+    color: "white",
+    fontFamily: "Poppins-Medium",
+    fontSize: s(14),
   },
 });

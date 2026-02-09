@@ -3,6 +3,7 @@ import { configureStore } from "@reduxjs/toolkit";
 import { combineReducers } from "@reduxjs/toolkit";
 import userSlice from "./reducers/userSlice";
 import scanImagesSlice from "./reducers/scanImagesSlice";
+import settingsSlice from "./reducers/settingsSlice";
 import {
   persistStore,
   persistReducer,
@@ -19,13 +20,14 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 const rootReducer = combineReducers({
   userSlice,
   scanImagesSlice,
+  settingsSlice,
 });
 
 // Persist config
 const persistConfig = {
   key: "kalikascan-persisted",
   storage: AsyncStorage,
-  whitelist: ["userSlice", "scanImagesSlice"], // add slices to make it persisted or stored in localStorage
+  whitelist: ["userSlice", "scanImagesSlice", "settingsSlice"], // add slices to make it persisted or stored in localStorage
 };
 
 // Wrap combined reducer

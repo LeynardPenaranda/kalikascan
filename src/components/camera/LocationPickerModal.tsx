@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { Modal, StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import MapView, { Marker, MapPressEvent, Region } from "react-native-maps";
 import { s, vs } from "react-native-size-matters";
@@ -8,27 +8,54 @@ type LatLng = { latitude: number; longitude: number };
 type Props = {
   visible: boolean;
   initialRegion: Region;
-  onCancel: () => void;
   onConfirm: (coords: LatLng) => void;
+  onClose?: () => void; // optional (nice to have)
 };
 
 export default function LocationPickerModal({
   visible,
   initialRegion,
-  onCancel,
   onConfirm,
+  onClose,
 }: Props) {
   const [picked, setPicked] = useState<LatLng | null>(null);
 
-  const region = useMemo(() => initialRegion, [initialRegion]);
+  // ✅ CONTROLLED REGION (this will update when props change)
+  const [region, setRegion] = useState<Region>(initialRegion);
+
+  // ✅ whenever modal opens (or initialRegion changes), reset region + marker
+  useEffect(() => {
+    if (!visible) return;
+
+    setRegion(initialRegion);
+
+    // optional: set default picked marker to center so user can just confirm
+    setPicked({
+      latitude: initialRegion.latitude,
+      longitude: initialRegion.longitude,
+    });
+  }, [visible, initialRegion]);
 
   const handlePress = (e: MapPressEvent) => {
     const { latitude, longitude } = e.nativeEvent.coordinate;
+
     setPicked({ latitude, longitude });
+
+    // ✅ keep map centered where the user tapped
+    setRegion((prev) => ({
+      ...prev,
+      latitude,
+      longitude,
+    }));
   };
 
   return (
-    <Modal visible={visible} transparent animationType="slide">
+    <Modal
+      visible={visible}
+      transparent
+      animationType="slide"
+      onRequestClose={onClose}
+    >
       <View style={styles.backdrop}>
         <View style={styles.sheet}>
           <Text style={styles.title}>Pin where this photo was taken</Text>
@@ -39,8 +66,11 @@ export default function LocationPickerModal({
           <View style={styles.mapWrap}>
             <MapView
               style={StyleSheet.absoluteFill}
-              initialRegion={region}
+              region={region} // ✅ controlled
+              onRegionChangeComplete={setRegion}
               onPress={handlePress}
+              // ✅ Force remount if you want to be extra sure (optional)
+              key={`${visible}-${initialRegion.latitude}-${initialRegion.longitude}`}
             >
               {picked && <Marker coordinate={picked} />}
             </MapView>
@@ -48,19 +78,21 @@ export default function LocationPickerModal({
 
           <View style={styles.row}>
             <TouchableOpacity
-              style={[styles.btn, styles.btnGhost]}
-              onPress={onCancel}
-            >
-              <Text style={[styles.btnText, styles.btnGhostText]}>Cancel</Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
               style={[styles.btn, !picked && styles.btnDisabled]}
               disabled={!picked}
               onPress={() => picked && onConfirm(picked)}
             >
               <Text style={styles.btnText}>Confirm</Text>
             </TouchableOpacity>
+
+            {onClose && (
+              <TouchableOpacity
+                style={[styles.btn, styles.btnGhost]}
+                onPress={onClose}
+              >
+                <Text style={styles.btnGhostText}>Cancel</Text>
+              </TouchableOpacity>
+            )}
           </View>
         </View>
       </View>

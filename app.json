@@ -93,6 +93,15 @@
         {
           "photosPermission": "The app accesses your photos to let you share them with your friends."
         }
+      ],
+      [
+        "expo-media-library",
+        {
+          "photosPermission": "Allow KalikaScan to access your photos.",
+          "savePhotosPermission": "Allow KalikaScan to save photos.",
+          "isAccessMediaLocationEnabled": true,
+          "granularPermissions": ["photo"]
+        }
       ]
     ],
     "extra": {

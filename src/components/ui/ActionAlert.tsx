@@ -84,8 +84,9 @@ const styles = StyleSheet.create({
     fontFamily: "Poppins-Regular",
     fontSize: s(13),
     opacity: 0.75,
-    textAlign: "center",
+    textAlign: "justify",
     lineHeight: s(18),
+    paddingHorizontal: s(4),
   },
   row: {
     flexDirection: "row",

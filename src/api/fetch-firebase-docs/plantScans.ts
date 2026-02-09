@@ -1,5 +1,12 @@
 import { db } from "../../config/firebase";
-import { addDoc, collection, serverTimestamp } from "firebase/firestore";
+import {
+  addDoc,
+  collection,
+  getDocs,
+  orderBy,
+  query,
+  serverTimestamp,
+} from "firebase/firestore";
 import type { PlantScanSummary } from "../../utils/plantIdSummary";
 
 export async function savePlantScan(params: {
@@ -14,4 +21,25 @@ export async function savePlantScan(params: {
   });
 
   return docRef.id;
+}
+
+export type PlantScanDoc = PlantScanSummary & {
+  id: string;
+  createdAt?: any;
+};
+
+export async function fetchPlantScans(uid: string): Promise<PlantScanDoc[]> {
+  const ref = collection(db, "users", uid, "plant_scans");
+
+  // newest first
+  const q = query(ref, orderBy("createdAt", "desc"));
+
+  const snapshot = await getDocs(q);
+
+  const scans: PlantScanDoc[] = snapshot.docs.map((doc) => ({
+    id: doc.id,
+    ...doc.data(),
+  })) as PlantScanDoc[];
+
+  return scans;
 }

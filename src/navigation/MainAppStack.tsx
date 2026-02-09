@@ -6,6 +6,7 @@ import Loader from "../components/ui/Loader";
 import { onAuthStateChanged } from "firebase/auth";
 import { auth } from "../config/firebase";
 import ResultScreen from "../components/camera/ResultScreen";
+import ProfileScreen from "../screens/profile/ProfileScreen";
 
 const Stack = createStackNavigator();
 
@@ -33,6 +34,7 @@ export default function MainAppStack() {
             component={SecuredMainBottomTabs}
           />
           <Stack.Screen name="ResultScreen" component={ResultScreen} />
+          <Stack.Screen name="ProfileScreen" component={ProfileScreen} />
         </>
       ) : (
         <Stack.Screen name="AuthStack" component={AuthStack} />

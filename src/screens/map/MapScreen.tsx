@@ -1,10 +1,20 @@
-import { FC, useState } from "react";
-import { StyleSheet, View, Text, ActivityIndicator, Image } from "react-native";
+import { FC, useEffect, useMemo, useState } from "react";
+import { StyleSheet, View, Text, ActivityIndicator } from "react-native";
 import MapView, { Marker } from "react-native-maps";
 import useLocation from "../../hooks/useLocation";
 import { catbaloganPlants, PlantData } from "../../utils/plantsData";
 import MapModal from "./MapModal";
 import PermissionFallback from "../../components/PermissionFallback";
+
+import { db } from "../../config/firebase";
+import {
+  collection,
+  limit,
+  onSnapshot,
+  orderBy,
+  query,
+} from "firebase/firestore";
+import type { MapScanDoc } from "../../api/fetch-firebase-docs/mapScans";
 
 const MapScreen: FC = () => {
   const {
@@ -16,7 +26,38 @@ const MapScreen: FC = () => {
     servicesDisabled,
     retry,
   } = useLocation();
+
   const [selectedPlant, setSelectedPlant] = useState<PlantData | null>(null);
+  const [selectedPost, setSelectedPost] = useState<MapScanDoc | null>(null);
+
+  // ✅ Firestore posts (real-time)
+  const [mapScans, setMapScans] = useState<MapScanDoc[]>([]);
+  const [loadingPosts, setLoadingPosts] = useState(true);
+
+  useEffect(() => {
+    // ✅ Real-time listener
+    const ref = collection(db, "map_scans");
+    const q = query(ref, orderBy("createdAt", "desc"), limit(200));
+
+    const unsub = onSnapshot(
+      q,
+      (snapshot) => {
+        const posts: MapScanDoc[] = snapshot.docs.map((d) => ({
+          id: d.id,
+          ...(d.data() as Omit<MapScanDoc, "id">),
+        }));
+
+        setMapScans(posts);
+        setLoadingPosts(false);
+      },
+      (err) => {
+        console.log("map_scans realtime error:", err);
+        setLoadingPosts(false);
+      },
+    );
+
+    return () => unsub();
+  }, []);
 
   if (permissionDenied || servicesDisabled) {
     return (
@@ -46,6 +87,8 @@ const MapScreen: FC = () => {
     );
   }
 
+  const showPostsLoading = loadingPosts && mapScans.length === 0;
+
   return (
     <>
       <MapView
@@ -58,25 +101,61 @@ const MapScreen: FC = () => {
           latitudeDelta: 0.005,
           longitudeDelta: 0.005,
         }}
-        onPress={() => setSelectedPlant(null)}
+        onPress={() => {
+          setSelectedPlant(null);
+          setSelectedPost(null);
+        }}
       >
+        {/* existing dataset markers */}
         {catbaloganPlants.map((plant, index) => (
           <Marker
-            key={index}
-            onPress={() => setSelectedPlant(plant)}
+            key={`local-${index}`}
+            onPress={() => {
+              setSelectedPlant(plant);
+              setSelectedPost(null);
+            }}
             coordinate={{
               latitude: plant.latitude,
               longitude: plant.longitude,
             }}
           />
         ))}
+
+        {/* ✅ REAL-TIME Firestore map_scans markers */}
+        {mapScans.map((post) => (
+          <Marker
+            key={`post-${post.id}`}
+            coordinate={{
+              latitude: post.location.latitude,
+              longitude: post.location.longitude,
+            }}
+            onPress={() => {
+              setSelectedPost(post);
+              setSelectedPlant(null);
+            }}
+            title={post.plant?.scientificName ?? "Unknown"}
+            description={post.caption ?? ""}
+          />
+        ))}
       </MapView>
 
-      {/* Only show modal if a plant is selected */}
-      {selectedPlant && (
+      {/* optional loading overlay */}
+      {showPostsLoading && (
+        <View style={styles.postsLoading}>
+          <ActivityIndicator />
+          <Text style={{ marginTop: 8 }}>Loading map posts...</Text>
+        </View>
+      )}
+
+      {/* ✅ ONE modal that can show local plant OR firestore post */}
+      {(selectedPlant || selectedPost) && (
         <MapModal
-          onClose={() => setSelectedPlant(null)}
+          onClose={() => {
+            setSelectedPlant(null);
+            setSelectedPost(null);
+          }}
           selectedPlant={selectedPlant}
+          selectedPost={selectedPost}
         />
       )}
     </>
@@ -84,11 +163,19 @@ const MapScreen: FC = () => {
 };
 
 const styles = StyleSheet.create({
-  map: { flex: 1 },
   loadingContainer: {
     flex: 1,
     justifyContent: "center",
     alignItems: "center",
+  },
+  postsLoading: {
+    position: "absolute",
+    bottom: 20,
+    alignSelf: "center",
+    backgroundColor: "white",
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderRadius: 12,
   },
 });
 

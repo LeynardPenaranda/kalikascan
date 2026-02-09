@@ -46,8 +46,8 @@ const ResultImageCarousel: FC<Props> = ({ images }) => {
       }}
     >
       <Image
-        source={item}
-        style={{ height: vs(400), width: width }}
+        source={item ? { uri: item } : undefined}
+        style={{ height: vs(400), width }}
         contentFit="cover"
         transition={1000}
       />

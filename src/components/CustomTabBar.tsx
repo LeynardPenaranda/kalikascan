@@ -1,18 +1,41 @@
 import React from "react";
 import { View, TouchableOpacity, Text, StyleSheet } from "react-native";
 import { BottomTabBarProps } from "@react-navigation/bottom-tabs";
-import { Ionicons } from "@expo/vector-icons";
 import { useSelector } from "react-redux";
 import { RootState } from "../store/store";
+
+import { Ionicons, MaterialCommunityIcons, Feather } from "@expo/vector-icons";
 
 export default function CustomTabBar({
   state,
   descriptors,
   navigation,
 }: BottomTabBarProps) {
-  const counter = useSelector(
-    (state: RootState) => state.scanImagesSlice.tempCounter,
-  );
+  const getIcon = (routeName: string, focused: boolean) => {
+    const color = focused ? "green" : "gray";
+    const size = 24;
+
+    switch (routeName) {
+      case "HomeScreen":
+        return <Ionicons name="home" size={size} color={color} />;
+      case "MapScreen":
+        return <Ionicons name="map" size={size} color={color} />;
+      case "ChatbotScreen":
+        return (
+          <MaterialCommunityIcons
+            name="robot-outline"
+            size={size}
+            color={color}
+          />
+        );
+      case "MyGardenScreen":
+        return (
+          <MaterialCommunityIcons name="sprout" size={size} color={color} />
+        );
+      default:
+        return <Ionicons name="ellipse" size={size} color={color} />;
+    }
+  };
 
   return (
     <View style={styles.tabBarContainer}>
@@ -20,22 +43,10 @@ export default function CustomTabBar({
         const { options } = descriptors[route.key];
         const isFocused = state.index === index;
 
-        // Normalize label to string or ReactNode
-        let label: React.ReactNode;
-        if (typeof options.tabBarLabel === "function") {
-          label = options.tabBarLabel({
-            focused: isFocused,
-            color: isFocused ? "green" : "gray",
-            position: "below-icon",
-            children: route.name,
-          });
-        } else if (typeof options.tabBarLabel === "string") {
-          label = options.tabBarLabel;
-        } else if (options.title) {
-          label = options.title;
-        } else {
-          label = route.name;
-        }
+        const label =
+          typeof options.tabBarLabel === "string"
+            ? options.tabBarLabel
+            : (options.title ?? route.name);
 
         const onPress = () => {
           const event = navigation.emit({
@@ -43,47 +54,25 @@ export default function CustomTabBar({
             target: route.key,
             canPreventDefault: true,
           });
+
           if (!isFocused && !event.defaultPrevented) {
             navigation.navigate(route.name);
           }
         };
 
-        const onLongPress = () => {
-          navigation.emit({
-            type: "tabLongPress",
-            target: route.key,
-          });
-        };
-
-        let iconName = "ellipse";
-        if (route.name === "HomeScreen") iconName = "home";
-        else if (route.name === "MapScreen") iconName = "map";
-        else if (route.name === "ChatbotScreen") iconName = "chatbubbles";
-        else if (route.name === "ProfileScreen") iconName = "person";
-
         return (
           <TouchableOpacity
-            key={index}
+            key={route.key}
             accessibilityRole="button"
             accessibilityState={isFocused ? { selected: true } : {}}
             accessibilityLabel={options.tabBarAccessibilityLabel}
             onPress={onPress}
-            onLongPress={onLongPress}
             style={styles.tabButton}
           >
-            <Ionicons
-              name={iconName as any}
-              size={24}
-              color={isFocused ? "green" : "gray"}
-            />
-            {route.name === "MapScreen" && counter > 0 && (
-              <View style={styles.badge}>
-                <Text style={styles.badgeText}>{counter}</Text>
-              </View>
-            )}
-            {/* Only render string children inside Text */}
+            {getIcon(route.name, isFocused)}
+
             <Text style={{ color: isFocused ? "green" : "gray", fontSize: 12 }}>
-              {typeof label === "string" ? label : null}
+              {label}
             </Text>
           </TouchableOpacity>
         );

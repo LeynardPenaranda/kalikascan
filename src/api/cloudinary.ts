@@ -1,8 +1,5 @@
 export async function uploadToCloudinary(imageUri: string): Promise<string> {
   try {
-    console.log("\n====== CLOUDINARY UPLOAD START ======");
-    console.log("Image URI:", imageUri);
-
     const cloudName = process.env.EXPO_PUBLIC_CLOUDINARY_CLOUD_NAME;
     const uploadPreset = process.env.EXPO_PUBLIC_CLOUDINARY_UPLOAD_PRESET;
 
@@ -31,24 +28,17 @@ export async function uploadToCloudinary(imageUri: string): Promise<string> {
       // ✅ DO NOT set headers for multipart
     });
 
-    console.log("Cloudinary response status:", res.status);
-
     const text = await res.text();
-    console.log("Cloudinary raw response:", text);
 
     if (!res.ok) throw new Error(`Cloudinary upload failed: ${text}`);
 
     const data = JSON.parse(text);
     if (!data?.secure_url) throw new Error("Cloudinary: missing secure_url");
 
-    console.log("Cloudinary SUCCESS URL:", data.secure_url);
-    console.log("====== CLOUDINARY UPLOAD END ======\n");
-
     return data.secure_url as string;
   } catch (error) {
-    console.log("\n❌ CLOUDINARY FAILED ❌");
     console.log(error);
-    console.log("===================================\n");
+
     throw error;
   }
 }

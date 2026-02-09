@@ -1,4 +1,4 @@
-import { createAsyncThunk, createSlice } from "@reduxjs/toolkit";
+import { createAsyncThunk, createSlice, nanoid } from "@reduxjs/toolkit";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 
 import { identifyPlantId } from "../../api/plantId";
@@ -14,31 +14,31 @@ type Location = { latitude: number; longitude: number };
 type ScanState = {
   status: "idle" | "loading" | "succeeded" | "failed";
   error: string | null;
+  activeRunId: string | null; // ✅ NEW
   lastScan: {
     firestoreId: string;
     summary: PlantScanSummary;
+    location: { latitude: number; longitude: number };
+    runId: string; // ✅ NEW
   } | null;
 };
 
 const initialState: ScanState = {
   status: "idle",
   error: null,
+  activeRunId: null,
   lastScan: null,
 };
 
-// ✅ Deletes ONLY scanImagesSlice from redux-persist storage
 export const resetScanPersisted = createAsyncThunk(
   "scanImages/resetScanPersisted",
   async (_, { rejectWithValue }) => {
     try {
-      const rootKey = "persist:kalikascan-persisted"; // ✅ important
-
+      const rootKey = "persist:kalikascan-persisted";
       const raw = await AsyncStorage.getItem(rootKey);
       if (!raw) return true;
 
       const parsed = JSON.parse(raw);
-
-      // remove only scanImagesSlice from the persisted root object
       delete parsed.scanImagesSlice;
 
       await AsyncStorage.setItem(rootKey, JSON.stringify(parsed));
@@ -52,7 +52,12 @@ export const resetScanPersisted = createAsyncThunk(
 export const runPlantScan = createAsyncThunk(
   "scanImages/runPlantScan",
   async (
-    params: { uid: string; imagesUri: string[]; location: Location },
+    params: {
+      uid: string;
+      imagesUri: string[];
+      location: Location;
+      runId: string; // ✅ NEW
+    },
     { rejectWithValue },
   ) => {
     try {
@@ -75,7 +80,12 @@ export const runPlantScan = createAsyncThunk(
         summary,
       });
 
-      return { firestoreId, summary };
+      return {
+        firestoreId,
+        summary,
+        location: params.location,
+        runId: params.runId,
+      };
     } catch (err: any) {
       const message =
         err?.response?.data?.message ||
@@ -94,18 +104,25 @@ const scanImagesSlice = createSlice({
       state.status = "idle";
       state.error = null;
       state.lastScan = null;
+      state.activeRunId = null;
     },
   },
   extraReducers: (builder) => {
     builder
-      .addCase(runPlantScan.pending, (state) => {
+      .addCase(runPlantScan.pending, (state, action) => {
         state.status = "loading";
         state.error = null;
-        state.lastScan = null; // ✅ clears old scan every new scan
+        state.lastScan = null;
+
+        // ✅ mark which run is active
+        state.activeRunId = action.meta.arg.runId;
       })
       .addCase(runPlantScan.fulfilled, (state, action) => {
         state.status = "succeeded";
         state.lastScan = action.payload;
+
+        // ✅ keep activeRunId (optional)
+        state.activeRunId = action.payload.runId;
       })
       .addCase(runPlantScan.rejected, (state, action) => {
         state.status = "failed";

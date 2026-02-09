@@ -5,19 +5,18 @@ import {
   TouchableOpacity,
   StyleSheet,
   Modal,
-  TextInput,
   FlatList,
   Pressable,
 } from "react-native";
 import * as Clipboard from "expo-clipboard";
 import { Ionicons } from "@expo/vector-icons";
 import AppText from "../ui/AppText";
-import Dropdown from "./Dropdown"; // <-- your smooth Dropdown component
+import Dropdown from "./Dropdown";
 
 type SynonymsSectionProps = {
   synonyms: string[] | undefined;
-  header?: string; // default: "Synonyms"
-  previewCount?: number; // default: 5
+  header?: string;
+  previewCount?: number;
 };
 
 const SynonymsSection: FC<SynonymsSectionProps> = ({
@@ -26,7 +25,6 @@ const SynonymsSection: FC<SynonymsSectionProps> = ({
   previewCount = 5,
 }) => {
   const [modalVisible, setModalVisible] = useState(false);
-  const [query, setQuery] = useState("");
   const [copiedText, setCopiedText] = useState<string | null>(null);
 
   const total = synonyms?.length ?? 0;
@@ -36,20 +34,13 @@ const SynonymsSection: FC<SynonymsSectionProps> = ({
     [synonyms, previewCount],
   );
 
-  const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return synonyms || [];
-    return (synonyms || []).filter((s) => s.toLowerCase().includes(q));
-  }, [synonyms, query]);
-
   const handleCopy = useCallback(async (text: string) => {
     await Clipboard.setStringAsync(text);
     setCopiedText(text);
-    // little auto-hide feedback
     setTimeout(() => setCopiedText(null), 900);
   }, []);
 
-  // Dropdown "description" content:
+  // Dropdown preview content
   const dropdownBody = (
     <View>
       {preview.length === 0 ? (
@@ -110,30 +101,7 @@ const SynonymsSection: FC<SynonymsSectionProps> = ({
             </TouchableOpacity>
           </View>
 
-          {/* Search */}
-          <View style={styles.searchRow}>
-            <Ionicons name="search" size={18} color="#666" />
-            <TextInput
-              value={query}
-              onChangeText={setQuery}
-              placeholder="Search synonym..."
-              placeholderTextColor="#888"
-              style={styles.searchInput}
-              autoCorrect={false}
-              autoCapitalize="none"
-            />
-            {query.length > 0 && (
-              <TouchableOpacity
-                activeOpacity={0.8}
-                onPress={() => setQuery("")}
-                style={styles.clearBtn}
-              >
-                <Ionicons name="close-circle" size={18} color="#666" />
-              </TouchableOpacity>
-            )}
-          </View>
-
-          {/* Feedback */}
+          {/* Copy feedback */}
           {copiedText && (
             <View style={styles.toast}>
               <Ionicons name="checkmark-circle" size={16} color="#2E7D32" />
@@ -141,11 +109,10 @@ const SynonymsSection: FC<SynonymsSectionProps> = ({
             </View>
           )}
 
-          {/* List */}
+          {/* Full list */}
           <FlatList
-            data={filtered}
+            data={synonyms}
             keyExtractor={(item) => item}
-            keyboardShouldPersistTaps="handled"
             contentContainerStyle={{ paddingBottom: 20 }}
             renderItem={({ item }) => (
               <TouchableOpacity
@@ -161,7 +128,9 @@ const SynonymsSection: FC<SynonymsSectionProps> = ({
             )}
             ListEmptyComponent={
               <View style={{ padding: 16 }}>
-                <AppText style={styles.emptyText}>No matches found.</AppText>
+                <AppText style={styles.emptyText}>
+                  No synonyms available.
+                </AppText>
               </View>
             }
           />
@@ -174,7 +143,6 @@ const SynonymsSection: FC<SynonymsSectionProps> = ({
 export default SynonymsSection;
 
 const styles = StyleSheet.create({
-  // Dropdown preview
   bulletRow: {
     flexDirection: "row",
     alignItems: "flex-start",
@@ -209,7 +177,6 @@ const styles = StyleSheet.create({
     color: "#666",
   },
 
-  // Modal
   backdrop: {
     flex: 1,
     backgroundColor: "rgba(0,0,0,0.35)",
@@ -245,26 +212,7 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     backgroundColor: "#F2F2F2",
   },
-  searchRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 10,
-    backgroundColor: "#F2F2F2",
-    borderRadius: 12,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    marginBottom: 10,
-  },
-  searchInput: {
-    flex: 1,
-    color: "#222",
-    padding: 0,
-  },
-  clearBtn: {
-    padding: 4,
-  },
 
-  // Toast
   toast: {
     alignSelf: "flex-start",
     flexDirection: "row",
@@ -281,7 +229,6 @@ const styles = StyleSheet.create({
     fontFamily: "Poppins-Bold",
   },
 
-  // List row
   row: {
     flexDirection: "row",
     alignItems: "center",

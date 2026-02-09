@@ -12,12 +12,6 @@ export async function identifyPlantId(params: {
   longitude: number;
 }) {
   try {
-    console.log("\n================ PLANT.ID REQUEST ================");
-    console.log("API KEY exists:", !!API_KEY);
-    console.log("LANG:", LANGUAGE);
-    console.log("Images:", params.imageUrls);
-    console.log("Lat:", params.latitude, "Lng:", params.longitude);
-
     if (!API_KEY) throw new Error("Missing Plant.id API key in env.");
 
     const url = `https://plant.id/api/v3/identification?details=${encodeURIComponent(
@@ -42,11 +36,6 @@ export async function identifyPlantId(params: {
         timeout: 60000,
       },
     );
-
-    console.log("PLANT.ID SUCCESS:", res.status);
-    console.log("RESULT STATUS:", res.data?.status);
-    console.log("===============================================\n");
-
     return res.data;
   } catch (error: any) {
     console.log("\n❌ PLANT.ID FAILED ❌");
@@ -62,7 +51,6 @@ export async function identifyPlantId(params: {
     }
 
     console.log("Full error:", error);
-    console.log("===============================================\n");
 
     throw error;
   }

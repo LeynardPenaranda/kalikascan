@@ -25,6 +25,9 @@ const ImageMapCarousel: FC<Props> = ({ images }) => {
   const width = Dimensions.get("window").width;
   const flatlistRef = useRef<FlatList<string>>(null);
   const [activeIndex, setActiveIndex] = useState(0);
+  const [containerWidth, setContainerWidth] = useState(
+    Dimensions.get("window").width,
+  );
 
   // Modal state
   const [isModalVisible, setIsModalVisible] = useState(false);
@@ -32,7 +35,7 @@ const ImageMapCarousel: FC<Props> = ({ images }) => {
 
   const handleScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
     const scrollPosition = event.nativeEvent.contentOffset.x;
-    const index = Math.round(scrollPosition / width);
+    const index = Math.round(scrollPosition / containerWidth);
     setActiveIndex(index);
   };
 
@@ -47,7 +50,7 @@ const ImageMapCarousel: FC<Props> = ({ images }) => {
     >
       <Image
         source={{ uri: item }}
-        style={{ height: vs(200), width: width }}
+        style={{ height: vs(200), width: containerWidth }}
         resizeMode="cover"
       />
     </TouchableOpacity>
@@ -69,7 +72,10 @@ const ImageMapCarousel: FC<Props> = ({ images }) => {
     ));
 
   return (
-    <View style={styles.container}>
+    <View
+      style={styles.container}
+      onLayout={(e) => setContainerWidth(e.nativeEvent.layout.width)}
+    >
       <FlatList
         ref={flatlistRef}
         data={images}
