@@ -27,9 +27,11 @@ const MapScreen: FC = () => {
             : "Allow Location Access"
         }
         message={
-          errorMsg ?? "We need your location to show your position on the map."
+          servicesDisabled
+            ? "Location is currently turned off. Please enable it in your device settings, then reopen the app to continue using the map."
+            : "This feature needs location access to show your position. Allow permission in Settings, then reopen the app to apply the changes."
         }
-        buttonText="Try again"
+        buttonText="Open Settings"
         onRetry={retry}
       />
     );

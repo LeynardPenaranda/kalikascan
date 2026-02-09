@@ -15,19 +15,26 @@ import AppheaderText from "../ui/AppheaderText";
 import ScanningScreen from "./ScanningScreen";
 import useLocation from "../../hooks/useLocation";
 import PermissionFallback from "../PermissionFallback";
+import LocationPickerModal from "./LocationPickerModal";
+import ActionAlert from "../ui/ActionAlert";
 
 interface CameraProps {
   setIsCameraOpen: React.Dispatch<React.SetStateAction<boolean>>;
 }
+type LatLng = { latitude: number; longitude: number };
+
 export default function Camera({ setIsCameraOpen }: CameraProps) {
-  const { latitude, longitude, errorMsg } = useLocation();
+  const { latitude, longitude, servicesDisabled, permissionDenied, isLoading } =
+    useLocation();
   const [facing, setFacing] = useState<CameraType>("back");
   const [permission, requestPermission] = useCameraPermissions();
   const [photos, setPhotos] = useState<any[]>([]);
   const [tourchOn, setTourchOn] = useState(false);
-  const [isImagePicked, setIsImagePicked] = useState(false);
   const cameraRef = useRef<CameraView | null>(null);
   const [isScanning, setIsScanning] = useState(false);
+  const [pickedLocation, setPickedLocation] = useState<LatLng | null>(null);
+  const [isLocationModalOpen, setIsLocationModalOpen] = useState(false);
+  const [showLocationAlert, setShowLocationAlert] = useState(false);
 
   // Handle permissions
   if (!permission) {
@@ -93,7 +100,7 @@ export default function Camera({ setIsCameraOpen }: CameraProps) {
       <ScanningScreen
         imagesUri={imageUris} // For display
         imagesBase64={imageBase64} // For API
-        userLocation={{ latitude, longitude }}
+        userLocation={pickedLocation ?? { latitude, longitude }} // Use picked location if available, otherwise use current location
       />
     );
   }
@@ -101,8 +108,16 @@ export default function Camera({ setIsCameraOpen }: CameraProps) {
   // Image picker function
 
   const pickFromGallery = async () => {
-    const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
+    // wait for location check
+    if (isLoading) return;
 
+    // show your custom alert if location is not usable
+    if (servicesDisabled || permissionDenied) {
+      setShowLocationAlert(true);
+      return;
+    }
+
+    const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
     if (status !== "granted") {
       Alert.alert("Permission required", "Gallery access is needed.");
       return;
@@ -117,24 +132,24 @@ export default function Camera({ setIsCameraOpen }: CameraProps) {
     const result = await ImagePicker.launchImageLibraryAsync({
       mediaTypes: ["images"],
       allowsMultipleSelection: true,
-      selectionLimit: remainingSlots, // if unsupported, it’ll be ignored safely
+      selectionLimit: remainingSlots,
       quality: 1,
       base64: true,
+      // exif: true, // optional (see note below)
     });
 
     if (result.canceled) return;
 
-    // keep only assets that actually have base64 (like your demo)
     const validAssets = result.assets.filter((a) => a.base64);
-
-    // map them into your photos shape
     const newPhotos = validAssets.map((a) => ({
       uri: a.uri,
-      base64: a.base64!, // safe because we filtered
+      base64: a.base64!,
     }));
 
-    // merge into existing photos, capped at 3
     setPhotos((prev) => [...prev, ...newPhotos].slice(0, 3));
+
+    // Ask user to pin location for the selected images
+    setIsLocationModalOpen(true);
   };
 
   return (
@@ -253,7 +268,31 @@ export default function Camera({ setIsCameraOpen }: CameraProps) {
             </TouchableOpacity>
           </View>
         </View>
-        {isImagePicked && <ImagePickerExample />}
+        <LocationPickerModal
+          visible={isLocationModalOpen}
+          initialRegion={{
+            latitude: pickedLocation?.latitude ?? latitude,
+            longitude: pickedLocation?.longitude ?? longitude,
+            latitudeDelta: 0.01,
+            longitudeDelta: 0.01,
+          }}
+          onCancel={() => setIsLocationModalOpen(false)}
+          onConfirm={(coords) => {
+            setPickedLocation(coords);
+            setIsLocationModalOpen(false);
+          }}
+        />
+        <ActionAlert
+          visible={showLocationAlert}
+          title="Location needed for mapping"
+          description="To place this plant on the map, please enable location services in Settings.
+After turning it on, please reopen the app for the change to take effect.
+You can still scan the plant, but it won’t appear on the community map."
+          confirmText="Open Settings"
+          cancelText="Not now"
+          openSettings
+          onCancel={() => setShowLocationAlert(false)}
+        />
       </View>
     </>
   );
