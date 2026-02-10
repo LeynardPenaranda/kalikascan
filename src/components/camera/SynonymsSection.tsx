@@ -12,6 +12,7 @@ import * as Clipboard from "expo-clipboard";
 import { Ionicons } from "@expo/vector-icons";
 import AppText from "../ui/AppText";
 import Dropdown from "./Dropdown";
+import { s, vs } from "react-native-size-matters";
 
 type SynonymsSectionProps = {
   synonyms: string[] | undefined;
@@ -188,26 +189,27 @@ const styles = StyleSheet.create({
     bottom: 0,
     maxHeight: "75%",
     backgroundColor: "white",
-    borderTopLeftRadius: 18,
-    borderTopRightRadius: 18,
-    paddingHorizontal: 14,
-    paddingTop: 12,
+    borderTopLeftRadius: s(18),
+    borderTopRightRadius: s(18),
+    paddingHorizontal: s(14),
+    paddingTop: s(12),
+    paddingBottom: s(34),
   },
   modalHeader: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    paddingBottom: 10,
+    paddingBottom: s(10),
   },
   modalTitle: {
     fontFamily: "Poppins-Bold",
-    fontSize: 16,
+    fontSize: s(16),
     color: "#222",
   },
   closeBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
+    width: s(36),
+    height: vs(36),
+    borderRadius: s(18),
     alignItems: "center",
     justifyContent: "center",
     backgroundColor: "#F2F2F2",

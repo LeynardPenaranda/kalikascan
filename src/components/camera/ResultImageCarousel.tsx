@@ -1,4 +1,4 @@
-import { FC, useRef, useState } from "react";
+import { FC, useRef, useState, useMemo } from "react";
 import {
   StyleSheet,
   View,
@@ -23,6 +23,7 @@ interface Props {
 
 const ResultImageCarousel: FC<Props> = ({ images }) => {
   const width = Dimensions.get("window").width;
+
   const flatlistRef = useRef<FlatList<string>>(null);
   const [activeIndex, setActiveIndex] = useState(0);
 
@@ -30,31 +31,35 @@ const ResultImageCarousel: FC<Props> = ({ images }) => {
   const [isModalVisible, setIsModalVisible] = useState(false);
   const [modalIndex, setModalIndex] = useState(0);
 
+  const viewerImages = useMemo(() => images.map((url) => ({ url })), [images]);
+
   const handleScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
-    const scrollPosition = event.nativeEvent.contentOffset.x;
-    const index = Math.round(scrollPosition / width);
+    const x = event.nativeEvent.contentOffset.x;
+    const index = Math.round(x / width);
     setActiveIndex(index);
   };
 
-  // Render image with Touchable
   const renderItem: ListRenderItem<string> = ({ item, index }) => (
-    <TouchableOpacity
-      activeOpacity={0.9}
-      onPress={() => {
-        setModalIndex(index);
-        setIsModalVisible(true);
-      }}
-    >
-      <Image
-        source={item ? { uri: item } : undefined}
-        style={{ height: vs(400), width }}
-        contentFit="cover"
-        transition={1000}
-      />
-    </TouchableOpacity>
+    // ✅ IMPORTANT: item container MUST be width: screenWidth
+    <View style={{ width }}>
+      <TouchableOpacity
+        activeOpacity={0.9}
+        onPress={() => {
+          setModalIndex(index);
+          setIsModalVisible(true);
+        }}
+        style={{ width }} // ✅ also force touchable width
+      >
+        <Image
+          source={item ? { uri: item } : undefined}
+          style={{ height: vs(400), width }}
+          contentFit="cover"
+          transition={250}
+        />
+      </TouchableOpacity>
+    </View>
   );
 
-  // Dot indicators
   const renderDotIndicators = () =>
     images.map((_, index) => (
       <View
@@ -75,25 +80,30 @@ const ResultImageCarousel: FC<Props> = ({ images }) => {
         ref={flatlistRef}
         data={images}
         horizontal
-        keyExtractor={(item, index) => index.toString()}
-        renderItem={renderItem}
         pagingEnabled
+        snapToInterval={width} // ✅ consistent snap
+        decelerationRate="fast" // ✅ consistent snap
+        bounces={false}
+        keyExtractor={(_, index) => String(index)}
+        renderItem={renderItem}
         onScroll={handleScroll}
         showsHorizontalScrollIndicator={false}
         scrollEventThrottle={16}
+        // ✅ makes paging calculations stable
+        getItemLayout={(_, index) => ({
+          length: width,
+          offset: width * index,
+          index,
+        })}
+        // optional: improves performance
+        removeClippedSubviews
+        initialNumToRender={1}
+        maxToRenderPerBatch={2}
+        windowSize={3}
       />
 
-      <View
-        style={{
-          flexDirection: "row",
-          justifyContent: "center",
-          marginTop: s(10),
-        }}
-      >
-        {renderDotIndicators()}
-      </View>
+      <View style={styles.dotsRow}>{renderDotIndicators()}</View>
 
-      {/* Modal for zoomable image */}
       <Modal
         isVisible={isModalVisible}
         onBackButtonPress={() => setIsModalVisible(false)}
@@ -101,7 +111,7 @@ const ResultImageCarousel: FC<Props> = ({ images }) => {
       >
         <SafeAreaView style={{ flex: 1, backgroundColor: "white" }}>
           <ImageViewer
-            imageUrls={images.map((url) => ({ url }))}
+            imageUrls={viewerImages}
             index={modalIndex}
             enableSwipeDown
             onSwipeDown={() => setIsModalVisible(false)}
@@ -125,19 +135,20 @@ const ResultImageCarousel: FC<Props> = ({ images }) => {
   );
 };
 
+export default ResultImageCarousel;
+
 const styles = StyleSheet.create({
   container: {
     width: "100%",
   },
-  modalContainer: {
-    flex: 1,
-    backgroundColor: "#569033",
+  dotsRow: {
+    flexDirection: "row",
     justifyContent: "center",
-    alignItems: "center",
+    marginTop: s(10),
   },
   closeButton: {
     position: "absolute",
-    top: s(10), // not at very top
+    top: s(10),
     right: s(20),
     paddingVertical: s(12),
     paddingHorizontal: s(20),
@@ -151,5 +162,3 @@ const styles = StyleSheet.create({
     fontWeight: "bold",
   },
 });
-
-export default ResultImageCarousel;

@@ -29,7 +29,8 @@
         "googleMaps": {
           "apiKey": "AIzaSyA4fr0M0_d11vu_BD1wTg4PeAV6GW-pMGs"
         }
-      }
+      },
+      "softwareKeyboardLayoutMode": "resize"
     },
     "web": {
       "favicon": "./assets/favicon.png"

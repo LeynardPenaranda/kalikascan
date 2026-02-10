@@ -2,6 +2,8 @@ import { db } from "../../config/firebase";
 import {
   addDoc,
   collection,
+  deleteDoc,
+  doc,
   getDocs,
   orderBy,
   query,
@@ -42,4 +44,10 @@ export async function fetchPlantScans(uid: string): Promise<PlantScanDoc[]> {
   })) as PlantScanDoc[];
 
   return scans;
+}
+
+export async function deletePlantScan(params: { uid: string; scanId: string }) {
+  const ref = doc(db, "users", params.uid, "plant_scans", params.scanId);
+  await deleteDoc(ref);
+  return true;
 }

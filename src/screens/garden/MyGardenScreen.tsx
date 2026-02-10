@@ -1,4 +1,4 @@
-import { FC, useEffect, useState } from "react";
+import { FC, useCallback, useEffect, useMemo, useState } from "react";
 import {
   StyleSheet,
   View,
@@ -12,36 +12,198 @@ import { s, vs } from "react-native-size-matters";
 import { RootState } from "../../store/store";
 import { useSelector } from "react-redux";
 import UserBadge from "../../components/ui/UserBadge";
-import { Entypo } from "@expo/vector-icons";
+import { Entypo, Ionicons } from "@expo/vector-icons";
 import { NavigationProp, useNavigation } from "@react-navigation/native";
 import { NavigationStackParamList } from "../../types/navigation";
 import AppheaderText from "../../components/ui/AppheaderText";
+import ResultDetailsModal from "../../components/ui/ResultDetailsModal";
+
 import {
   fetchPlantScans,
   PlantScanDoc,
+  deletePlantScan, // ✅ NEW
 } from "../../api/fetch-firebase-docs/plantScans";
 
-interface Props {}
+import {
+  buildUniquePostKey,
+  hasUserPostedScan,
+  deleteMapScanByUniquePostKey,
+} from "../../api/fetch-firebase-docs/mapScans";
 
-const MyGardenScreen: FC<Props> = (props) => {
+import { useAlert } from "../../hooks/useAlert";
+import ConfirmDeleteModal from "../../components/ui/ConfirmDeleteModal";
+
+type GardenScan = PlantScanDoc & {
+  _postKey: string;
+  _posted: boolean;
+};
+
+type TabKey = "not_posted" | "posted";
+type DeleteMode = "MAP_POST" | "PLANT_SCAN";
+
+const MyGardenScreen: FC = () => {
   const navigation = useNavigation<NavigationProp<NavigationStackParamList>>();
+  const { showAlert } = useAlert();
 
   const { role, displayName, imageUrl, email, uid } = useSelector(
     (state: RootState) => state.userSlice,
   );
 
-  const [scans, setScans] = useState<PlantScanDoc[]>([]);
+  const [selectedScan, setSelectedScan] = useState<PlantScanDoc | null>(null);
+  const [detailsOpen, setDetailsOpen] = useState(false);
+
+  const [scans, setScans] = useState<GardenScan[]>([]);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+
+  const [activeTab, setActiveTab] = useState<TabKey>("not_posted");
+
+  // delete modal
+  const [deleteModalOpen, setDeleteModalOpen] = useState(false);
+  const [scanToDelete, setScanToDelete] = useState<GardenScan | null>(null);
+  const [deleteMode, setDeleteMode] = useState<DeleteMode>("MAP_POST");
+  const [deletingKey, setDeletingKey] = useState<string | null>(null);
+
+  const openDetails = (scan: PlantScanDoc) => {
+    setSelectedScan(scan);
+    setDetailsOpen(true);
+  };
+
+  const closeDetails = () => {
+    setDetailsOpen(false);
+    setSelectedScan(null);
+  };
+
+  const loadScans = useCallback(async () => {
+    if (!uid) return;
+
+    try {
+      const data = await fetchPlantScans(uid);
+
+      const withKeys: GardenScan[] = data.map((scan) => ({
+        ...scan,
+        _postKey: buildUniquePostKey({ uid, summary: scan }),
+        _posted: false,
+      }));
+
+      const postedFlags = await Promise.all(
+        withKeys.map(async (scan) => {
+          try {
+            return await hasUserPostedScan({
+              uid,
+              uniquePostKey: scan._postKey,
+            });
+          } catch {
+            return false;
+          }
+        }),
+      );
+
+      setScans(
+        withKeys.map((scan, idx) => ({
+          ...scan,
+          _posted: postedFlags[idx],
+        })),
+      );
+    } catch (e) {
+      console.log("Failed to fetch scans:", e);
+    }
+  }, [uid]);
 
   useEffect(() => {
-    setLoading(true);
-    const fetchScans = async () => {
-      const data = await fetchPlantScans(uid!);
-      setScans(data);
+    (async () => {
+      setLoading(true);
+      await loadScans();
       setLoading(false);
-    };
-    fetchScans();
-  }, []);
+    })();
+  }, [loadScans]);
+
+  const onRefresh = useCallback(async () => {
+    setRefreshing(true);
+    await loadScans();
+    setRefreshing(false);
+  }, [loadScans]);
+
+  const filteredScans = useMemo(() => {
+    return scans.filter((x) =>
+      activeTab === "posted" ? x._posted : !x._posted,
+    );
+  }, [scans, activeTab]);
+
+  // ✅ Open modal for delete (map post)
+  const confirmDeleteMapPost = (scan: GardenScan) => {
+    setScanToDelete(scan);
+    setDeleteMode("MAP_POST");
+    setDeleteModalOpen(true);
+  };
+
+  // ✅ Open modal for delete (plant scan)
+  const confirmDeletePlantScan = (scan: GardenScan) => {
+    setScanToDelete(scan);
+    setDeleteMode("PLANT_SCAN");
+    setDeleteModalOpen(true);
+  };
+
+  const closeDeleteModal = () => {
+    if (deletingKey) return;
+    setDeleteModalOpen(false);
+    setScanToDelete(null);
+  };
+
+  const handleDeleteConfirmed = async () => {
+    if (!uid || !scanToDelete) return;
+
+    const key =
+      deleteMode === "MAP_POST" ? scanToDelete._postKey : scanToDelete.id;
+
+    try {
+      setDeletingKey(key);
+
+      if (deleteMode === "MAP_POST") {
+        await deleteMapScanByUniquePostKey({
+          uid,
+          uniquePostKey: scanToDelete._postKey,
+        });
+
+        // just mark as not posted
+        setScans((prev) =>
+          prev.map((x) =>
+            x._postKey === scanToDelete._postKey ? { ...x, _posted: false } : x,
+          ),
+        );
+
+        showAlert({
+          type: "success",
+          message: "Deleted",
+          description: "Removed from the map successfully.",
+        });
+      } else {
+        // ✅ Delete from plant_scans
+        await deletePlantScan({ uid, scanId: scanToDelete.id });
+
+        // remove from list entirely
+        setScans((prev) => prev.filter((x) => x.id !== scanToDelete.id));
+
+        showAlert({
+          type: "success",
+          message: "Deleted",
+          description: "Removed from My Garden successfully.",
+        });
+      }
+
+      setDeleteModalOpen(false);
+      setScanToDelete(null);
+    } catch (e: any) {
+      console.log("Delete failed:", e);
+      showAlert({
+        type: "danger",
+        message: "Delete failed",
+        description: e?.message ?? "Please try again.",
+      });
+    } finally {
+      setDeletingKey(null);
+    }
+  };
 
   if (!displayName && !imageUrl && !role) {
     return (
@@ -54,6 +216,7 @@ const MyGardenScreen: FC<Props> = (props) => {
 
   return (
     <View style={styles.container}>
+      {/* Header */}
       <View style={styles.profileInfoContainer}>
         <View>
           <Image
@@ -64,34 +227,15 @@ const MyGardenScreen: FC<Props> = (props) => {
                     uri: "https://res.cloudinary.com/dn2iechhl/image/upload/v1770614019/dnvu5qi7voondxp2zpmg.png",
                   }
             }
-            style={{
-              width: vs(50),
-              height: vs(50),
-              borderRadius: 50,
-              borderWidth: 1,
-              borderColor: "#C8E6C9",
-            }}
+            style={styles.avatar}
           />
         </View>
+
         <TouchableOpacity onPress={() => navigation.navigate("ProfileScreen")}>
           <View>
-            <View
-              style={{
-                flexDirection: "row",
-                alignItems: "center",
-                justifyContent: "space-between",
-              }}
-            >
-              <View
-                style={{
-                  flexDirection: "row",
-                  alignItems: "center",
-                  gap: 4,
-                }}
-              >
-                <Text style={{ fontFamily: "Poppins-Bold", fontSize: 18 }}>
-                  {displayName}
-                </Text>
+            <View style={styles.nameRow}>
+              <View style={styles.nameLeft}>
+                <Text style={styles.name}>{displayName}</Text>
                 <UserBadge
                   role={role}
                   size="xs"
@@ -100,61 +244,179 @@ const MyGardenScreen: FC<Props> = (props) => {
               </View>
               <Entypo name="chevron-right" size={24} color="black" />
             </View>
-            <Text
-              style={{
-                fontFamily: "Poppins-Medium",
-                fontSize: 14,
-                color: "gray",
-              }}
-            >
-              {email}
-            </Text>
+
+            <Text style={styles.email}>{email}</Text>
           </View>
         </TouchableOpacity>
       </View>
+
       <AppheaderText style={{ fontSize: s(30), margin: s(10) }}>
         My Garden
       </AppheaderText>
 
-      {loading ? (
-        <View
-          style={{ flex: 1, justifyContent: "center", alignItems: "center" }}
+      {/* Tabs */}
+      <View style={styles.tabs}>
+        <TouchableOpacity
+          style={[
+            styles.tabBtn,
+            activeTab === "not_posted" && styles.tabBtnActive,
+          ]}
+          onPress={() => setActiveTab("not_posted")}
+          activeOpacity={0.9}
         >
-          <ActivityIndicator size={50} color="#569033" />
-        </View>
-      ) : (
-        <FlatList
-          data={scans}
-          keyExtractor={(item, index) => index.toString()}
-          renderItem={({ item: scan }) => (
-            <View style={styles.cardContainer}>
-              <View style={styles.imageWrapper}>
-                <Image
-                  source={{
-                    uri: scan.imageUrls[0] || undefined,
-                  }}
-                  style={styles.cardImage}
-                  resizeMode="cover"
-                />
-              </View>
+          <Text
+            style={[
+              styles.tabText,
+              activeTab === "not_posted" && styles.tabTextActive,
+            ]}
+          >
+            Not Posted
+          </Text>
+        </TouchableOpacity>
 
-              <View style={{ padding: 8, overflow: "hidden" }}>
-                <AppheaderText style={{ fontSize: s(16), textAlign: "center" }}>
-                  {scan.topSuggestion?.name || "Unknown Plant"}
-                </AppheaderText>
+        <TouchableOpacity
+          style={[styles.tabBtn, activeTab === "posted" && styles.tabBtnActive]}
+          onPress={() => setActiveTab("posted")}
+          activeOpacity={0.9}
+        >
+          <Text
+            style={[
+              styles.tabText,
+              activeTab === "posted" && styles.tabTextActive,
+            ]}
+          >
+            Posted
+          </Text>
+        </TouchableOpacity>
+      </View>
+
+      <View style={{ flex: 1 }}>
+        {loading ? (
+          <View style={styles.center}>
+            <ActivityIndicator size={50} color="#569033" />
+          </View>
+        ) : (
+          <FlatList
+            data={filteredScans}
+            keyExtractor={(item) => item._postKey}
+            numColumns={2}
+            columnWrapperStyle={styles.row}
+            contentContainerStyle={styles.list}
+            renderItem={({ item: scan }) => {
+              const isDeleting =
+                deletingKey ===
+                (activeTab === "posted" ? scan._postKey : scan.id);
+
+              return (
+                <TouchableOpacity
+                  activeOpacity={0.85}
+                  onPress={() => openDetails(scan)}
+                  style={styles.cardContainer}
+                >
+                  {/* ✅ Delete icon for POSTED (map post) */}
+                  {scan._posted && activeTab === "posted" && (
+                    <TouchableOpacity
+                      style={styles.deleteBtn}
+                      onPress={() => confirmDeleteMapPost(scan)}
+                      disabled={isDeleting}
+                      activeOpacity={0.8}
+                    >
+                      {isDeleting ? (
+                        <ActivityIndicator size="small" color="#111" />
+                      ) : (
+                        <Ionicons name="trash" size={15} color="#F44336" />
+                      )}
+                    </TouchableOpacity>
+                  )}
+
+                  {/* ✅ Delete icon for NOT POSTED (plant scan doc) */}
+                  {!scan._posted && activeTab === "not_posted" && (
+                    <TouchableOpacity
+                      style={styles.deleteBtn}
+                      onPress={() => confirmDeletePlantScan(scan)}
+                      disabled={isDeleting}
+                      activeOpacity={0.8}
+                    >
+                      {isDeleting ? (
+                        <ActivityIndicator size="small" color="#111" />
+                      ) : (
+                        <Ionicons
+                          name="trash-outline"
+                          size={16}
+                          color="#F44336"
+                        />
+                      )}
+                    </TouchableOpacity>
+                  )}
+
+                  <View style={styles.imageWrapper}>
+                    <Image
+                      source={{ uri: scan.imageUrls?.[0] }}
+                      style={styles.cardImage}
+                      resizeMode="cover"
+                    />
+                  </View>
+
+                  <View style={{ padding: 8, overflow: "hidden" }}>
+                    <AppheaderText style={styles.cardTitle}>
+                      {scan.topSuggestion?.name || "Unknown Plant"}
+                    </AppheaderText>
+                  </View>
+                </TouchableOpacity>
+              );
+            }}
+            refreshing={refreshing}
+            onRefresh={onRefresh}
+            showsVerticalScrollIndicator={false}
+            ListEmptyComponent={
+              <View style={styles.emptyBox}>
+                <Text style={styles.emptyTitle}>
+                  {activeTab === "posted"
+                    ? "No posted scans yet"
+                    : "No scans waiting to be posted"}
+                </Text>
+                <Text style={styles.emptySub}>
+                  {activeTab === "posted"
+                    ? "Post a scan to the map to see it here."
+                    : "Scan a plant and it will appear here."}
+                </Text>
               </View>
-            </View>
-          )}
+            }
+          />
+        )}
+
+        <ResultDetailsModal
+          visible={detailsOpen}
+          onClose={closeDetails}
+          scan={selectedScan}
         />
-      )}
+
+        <ConfirmDeleteModal
+          visible={deleteModalOpen}
+          title={
+            deleteMode === "MAP_POST"
+              ? "Delete map post?"
+              : "Delete scan from My Garden?"
+          }
+          message={
+            deleteMode === "MAP_POST"
+              ? "This will remove it from the map. Your scan will remain in My Garden."
+              : "This will permanently remove this scan from your My Garden list."
+          }
+          loading={!!deletingKey}
+          onCancel={closeDeleteModal}
+          onConfirm={handleDeleteConfirmed}
+        />
+      </View>
     </View>
   );
 };
 
+export default MyGardenScreen;
+
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-  },
+  container: { flex: 1 },
+
   LoadingContainer: {
     flex: 1,
     justifyContent: "center",
@@ -162,6 +424,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     gap: s(12),
   },
+
   profileInfoContainer: {
     width: "100%",
     height: vs(90),
@@ -172,25 +435,95 @@ const styles = StyleSheet.create({
     backgroundColor: "white",
     elevation: 2,
   },
-  cardContainer: {
+
+  avatar: {
+    width: vs(50),
+    height: vs(50),
+    borderRadius: 50,
     borderWidth: 1,
     borderColor: "#C8E6C9",
-    width: "50%",
+  },
+
+  nameRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+  },
+  nameLeft: { flexDirection: "row", alignItems: "center", gap: 4 },
+  name: { fontFamily: "Poppins-Bold", fontSize: 18 },
+  email: { fontFamily: "Poppins-Medium", fontSize: 14, color: "gray" },
+
+  tabs: {
+    flexDirection: "row",
+    marginHorizontal: s(10),
+    marginBottom: s(6),
+    backgroundColor: "#f1f1f1",
+    borderRadius: 999,
+    padding: s(4),
+  },
+  tabBtn: {
+    flex: 1,
+    paddingVertical: vs(10),
+    borderRadius: 999,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  tabBtnActive: { backgroundColor: "#2E7D32" },
+  tabText: { fontFamily: "Poppins-Bold", color: "#444" },
+  tabTextActive: { color: "white" },
+
+  center: { flex: 1, justifyContent: "center", alignItems: "center" },
+
+  list: {
+    paddingHorizontal: s(10),
+    paddingBottom: s(120),
+  },
+  row: {
+    justifyContent: "space-between",
+    marginBottom: s(12),
+  },
+
+  cardContainer: {
+    flex: 1,
+    borderWidth: 1,
+    borderColor: "#C8E6C9",
     height: vs(150),
     borderRadius: vs(12),
     overflow: "hidden",
     backgroundColor: "white",
+    marginHorizontal: s(6),
   },
 
-  imageWrapper: {
-    width: "100%",
-    height: "70%",
+  deleteBtn: {
+    position: "absolute",
+    zIndex: 10,
+    top: s(8),
+    right: s(8),
+    width: s(28),
+    height: s(28),
+    borderRadius: 999,
+    backgroundColor: "rgba(245, 214, 214, 0.9)",
+    alignItems: "center",
+    justifyContent: "center",
   },
 
-  cardImage: {
-    width: "100%",
-    height: "100%",
+  imageWrapper: { width: "100%", height: "70%" },
+  cardImage: { width: "100%", height: "100%" },
+
+  cardTitle: { fontSize: s(16), textAlign: "center" },
+
+  emptyBox: { padding: s(18), alignItems: "center" },
+  emptyTitle: {
+    fontFamily: "Poppins-Bold",
+    fontSize: s(16),
+    color: "#111",
+    textAlign: "center",
+  },
+  emptySub: {
+    marginTop: 6,
+    fontFamily: "Poppins-Regular",
+    fontSize: s(13),
+    color: "#666",
+    textAlign: "center",
   },
 });
-
-export default MyGardenScreen;

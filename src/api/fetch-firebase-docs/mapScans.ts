@@ -14,6 +14,7 @@ import {
   increment,
   getDoc,
   where,
+  deleteDoc,
 } from "firebase/firestore";
 import type { PlantScanSummary } from "../../utils/plantIdSummary";
 
@@ -219,4 +220,30 @@ export async function toggleExpertValidate(params: {
       ? arrayRemove(params.expertUid)
       : arrayUnion(params.expertUid),
   });
+}
+
+export async function deleteMapScanByUniquePostKey(params: {
+  uid: string;
+  uniquePostKey: string;
+}) {
+  const { uid, uniquePostKey } = params;
+
+  // ✅ IMPORTANT: must match your real collection name
+  const col = collection(db, "map_scans");
+
+  const q = query(
+    col,
+    where("uid", "==", uid),
+    where("uniquePostKey", "==", uniquePostKey),
+  );
+
+  const snap = await getDocs(q);
+
+  if (snap.empty) return { status: "NOT_FOUND" as const, deleted: 0 };
+
+  await Promise.all(
+    snap.docs.map((d) => deleteDoc(doc(db, "map_scans", d.id))),
+  );
+
+  return { status: "DELETED" as const, deleted: snap.size };
 }
