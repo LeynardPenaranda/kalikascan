@@ -1,3 +1,4 @@
+// Upload Scanned Images to cloudinary
 export async function uploadToCloudinary(imageUri: string): Promise<string> {
   try {
     const cloudName = process.env.EXPO_PUBLIC_CLOUDINARY_CLOUD_NAME;
@@ -11,19 +12,28 @@ export async function uploadToCloudinary(imageUri: string): Promise<string> {
 
     const formData = new FormData();
 
-    // ✅ Use the file object method instead of blob
+    //  date subfolders
+    const now = new Date();
+    const year = now.getFullYear();
+    const month = String(now.getMonth() + 1).padStart(2, "0");
+
+    //  MAIN FIXED FOLDER
+    const folder = `kalikascan-scanned-images/${year}/${month}`;
+
     formData.append("file", {
       uri: imageUri,
-      name: `KalikaScan_scannedImages_${Date.now()}.jpg`,
+      name: `kalikascan_${Date.now()}.jpg`,
       type: "image/jpeg",
     } as any);
 
     formData.append("upload_preset", uploadPreset);
 
+    //  THIS CREATES THE FOLDER IN CLOUDINARY
+    formData.append("folder", folder);
+
     const res = await fetch(uploadUrl, {
       method: "POST",
       body: formData,
-      // ✅ DO NOT set headers for multipart
     });
 
     const text = await res.text();
@@ -36,16 +46,17 @@ export async function uploadToCloudinary(imageUri: string): Promise<string> {
     return data.secure_url as string;
   } catch (error) {
     console.log(error);
-
     throw error;
   }
 }
 
 export async function uploadManyToCloudinary(imageUris: string[]) {
   const urls: string[] = [];
+
   for (const uri of imageUris) {
     const url = await uploadToCloudinary(uri);
     urls.push(url);
   }
+
   return urls;
 }

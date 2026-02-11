@@ -13,6 +13,7 @@ import {
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { s, vs } from "react-native-size-matters";
+import * as Clipboard from "expo-clipboard";
 
 import { AppColors } from "../../styles/colors";
 import AppheaderText from "../ui/AppheaderText";
@@ -70,7 +71,6 @@ const ResultDetailsModal: FC<Props> = ({ visible, onClose, scan }) => {
     };
   }, []);
 
-  // Reset states when closing main modal
   useEffect(() => {
     if (!visible) {
       setIsPostModalOpen(false);
@@ -83,7 +83,82 @@ const ResultDetailsModal: FC<Props> = ({ visible, onClose, scan }) => {
     }
   }, [visible]);
 
-  // Check Firestore if user already posted THIS scan
+  // confidence helper (green -> red)
+  const getConfidence = (p?: number | null) => {
+    if (typeof p !== "number") return null;
+
+    const clamped = Math.max(0, Math.min(1, p));
+    const percent = Math.round(clamped * 100);
+
+    if (clamped >= 0.85)
+      return {
+        value: clamped,
+        percent,
+        label: "High",
+        color: "#2E7D32",
+        bg: "#E8F5E9",
+        border: "#C8E6C9",
+      };
+
+    if (clamped >= 0.6)
+      return {
+        value: clamped,
+        percent,
+        label: "Medium",
+        color: "#F9A825",
+        bg: "#FFF8E1",
+        border: "#FFECB3",
+      };
+
+    return {
+      value: clamped,
+      percent,
+      label: "Low",
+      color: "#C62828",
+      bg: "#FFEBEE",
+      border: "#FFCDD2",
+    };
+  };
+
+  //  CONFIDENCE
+  const topProbability = useMemo(() => {
+    const p =
+      typeof (scan as any)?.probability === "number"
+        ? (scan as any).probability
+        : typeof plant?.probability === "number"
+          ? plant.probability
+          : null;
+
+    return typeof p === "number" ? Math.max(0, Math.min(1, p)) : null;
+  }, [scan, plant?.probability]);
+
+  const confidence = useMemo(
+    () => getConfidence(topProbability),
+    [topProbability],
+  );
+
+  const lowConfidenceMessage = useMemo(() => {
+    if (!confidence) return null;
+    if (confidence.label !== "Low") return null;
+
+    return "Low confidence. Try scanning again with better lighting and multiple angles (leaves, bark, full shape). If you think it still looks correct, you can post it to the map so experts can validate it.";
+  }, [confidence]);
+
+  //  WATERING min/max per day
+  const wateringRange = useMemo(() => {
+    const min =
+      typeof (scan as any)?.watering?.min === "number"
+        ? (scan as any).watering.min
+        : null;
+    const max =
+      typeof (scan as any)?.watering?.max === "number"
+        ? (scan as any).watering.max
+        : null;
+
+    if (min === null && max === null) return null;
+    return { min, max };
+  }, [scan]);
+
   useEffect(() => {
     let alive = true;
 
@@ -99,7 +174,7 @@ const ResultDetailsModal: FC<Props> = ({ visible, onClose, scan }) => {
 
         const uniquePostKey = buildUniquePostKey({
           uid,
-          summary: scan,
+          summary: scan as any,
         });
 
         const already = await hasUserPostedScan({
@@ -139,6 +214,25 @@ const ResultDetailsModal: FC<Props> = ({ visible, onClose, scan }) => {
     setCaption("");
   };
 
+  const handleCopyScientificName = async () => {
+    const text = plant?.name?.trim();
+    if (!text) {
+      showAlert({
+        type: "warning",
+        message: "Nothing to copy",
+        description: "No scientific name available.",
+      });
+      return;
+    }
+
+    await Clipboard.setStringAsync(text);
+    showAlert({
+      type: "success",
+      message: "Copied!",
+      description: "Scientific name copied to clipboard.",
+    });
+  };
+
   const handleConfirmPost = async () => {
     if (isPostDisabled) return;
 
@@ -163,8 +257,7 @@ const ResultDetailsModal: FC<Props> = ({ visible, onClose, scan }) => {
         return;
       }
 
-      // ✅ Final safety check
-      const uniquePostKey = buildUniquePostKey({ uid, summary: scan });
+      const uniquePostKey = buildUniquePostKey({ uid, summary: scan as any });
       const already = await hasUserPostedScan({ uid, uniquePostKey });
       if (already) {
         setHasPosted(true);
@@ -181,7 +274,7 @@ const ResultDetailsModal: FC<Props> = ({ visible, onClose, scan }) => {
 
       const res = await saveMapScan({
         uid,
-        summary: scan,
+        summary: scan as any,
         location: scanLocation,
         caption: caption.trim(),
         barangay: barangay.trim(),
@@ -249,10 +342,88 @@ const ResultDetailsModal: FC<Props> = ({ visible, onClose, scan }) => {
               <ResultImageCarousel images={images} />
             </View>
 
-            {/* title */}
-            <AppheaderText style={styles.title}>
-              {plant?.name || "Unknown Plant"}
-            </AppheaderText>
+            {/*  Scientific name + Copy */}
+            <View style={styles.titleRow}>
+              <AppheaderText style={styles.title}>
+                {plant?.name || "Unknown Plant"}
+              </AppheaderText>
+
+              <TouchableOpacity
+                style={styles.copyBtn}
+                onPress={handleCopyScientificName}
+                activeOpacity={0.8}
+              >
+                <Ionicons name="copy-outline" size={18} color="white" />
+                <Text style={styles.copyBtnText}>Copy</Text>
+              </TouchableOpacity>
+            </View>
+
+            {/* Confidence badge (RED/GREEN) + Watering */}
+            {(confidence || wateringRange) && (
+              <View style={styles.metaRow}>
+                {confidence && (
+                  <View
+                    style={[
+                      styles.confidenceBadge,
+                      {
+                        backgroundColor: confidence.bg,
+                        borderColor: confidence.border,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.confidenceLabel,
+                        { color: confidence.color },
+                      ]}
+                    >
+                      Confidence: {confidence.label}
+                    </Text>
+
+                    <View style={styles.confidenceDivider} />
+
+                    <Text
+                      style={[
+                        styles.confidencePercent,
+                        { color: confidence.color },
+                      ]}
+                    >
+                      {confidence.percent}%
+                    </Text>
+                  </View>
+                )}
+
+                {wateringRange && (
+                  <View style={styles.waterPill}>
+                    <Ionicons name="water-outline" size={16} color="#0f5132" />
+                    <Text style={styles.waterText}>
+                      Water/day:{" "}
+                      {typeof wateringRange.min === "number"
+                        ? wateringRange.min
+                        : "N/A"}
+                      {" - "}
+                      {typeof wateringRange.max === "number"
+                        ? wateringRange.max
+                        : "N/A"}
+                    </Text>
+                  </View>
+                )}
+              </View>
+            )}
+
+            {/* Low confidence helper message */}
+            {lowConfidenceMessage && (
+              <View style={styles.lowConfidenceBox}>
+                <Ionicons
+                  name="information-circle-outline"
+                  size={18}
+                  color="#C62828"
+                />
+                <Text style={styles.lowConfidenceText}>
+                  {lowConfidenceMessage}
+                </Text>
+              </View>
+            )}
 
             {/* Common Names */}
             <AppText style={styles.sectionLabel}>Common Names</AppText>
@@ -341,7 +512,6 @@ const ResultDetailsModal: FC<Props> = ({ visible, onClose, scan }) => {
               <SynonymsSection synonyms={plant?.synonyms} />
             </View>
 
-            {/* extra spacing for bottom bar */}
             <View style={{ height: vs(80) }} />
           </ScrollView>
 
@@ -375,7 +545,7 @@ const ResultDetailsModal: FC<Props> = ({ visible, onClose, scan }) => {
             </TouchableOpacity>
           </View>
 
-          {/* Caption Modal (TRUE keyboard-safe bottom sheet) */}
+          {/* Caption Modal */}
           <Modal
             visible={isPostModalOpen}
             transparent
@@ -405,10 +575,26 @@ const ResultDetailsModal: FC<Props> = ({ visible, onClose, scan }) => {
                   <View style={{ width: "100%", marginBottom: s(10) }}>
                     <ImageMapCarousel images={images} />
                   </View>
+
+                  {/* low confidence reminder inside modal too */}
+                  {lowConfidenceMessage && (
+                    <View style={[styles.lowConfidenceBox, { marginTop: 0 }]}>
+                      <Ionicons
+                        name="information-circle-outline"
+                        size={18}
+                        color="#C62828"
+                      />
+                      <Text style={styles.lowConfidenceText}>
+                        {lowConfidenceMessage}
+                      </Text>
+                    </View>
+                  )}
+
                   <Text style={styles.helperText}>
                     Providing the barangay and purok helps experts accurately
                     locate the plant or tree and improves map records.
                   </Text>
+
                   <Text style={styles.captionLabel}>Barangay (optional)</Text>
                   <TextInput
                     value={barangay}
@@ -431,7 +617,6 @@ const ResultDetailsModal: FC<Props> = ({ visible, onClose, scan }) => {
 
                   <Text style={styles.captionLabel}>Caption (optional)</Text>
 
-                  {/* ✅ max ~10 lines height + scroll inside */}
                   <ScrollView
                     style={styles.captionScrollBox}
                     nestedScrollEnabled
@@ -522,12 +707,96 @@ const styles = StyleSheet.create({
   headerTitle: { fontSize: s(15), textAlign: "center" },
 
   scrollContent: { paddingBottom: s(18) },
-  title: {
-    textAlign: "center",
-    fontSize: s(28),
+
+  titleRow: {
     marginTop: s(10),
-    marginBottom: s(6),
+    paddingHorizontal: s(10),
+    flexDirection: "column",
+    justifyContent: "center",
+    alignItems: "center",
+    gap: s(10),
   },
+  title: { textAlign: "center", fontSize: s(26), flexShrink: 1 },
+  copyBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    backgroundColor: "#2E7D32",
+    paddingHorizontal: s(10),
+    paddingVertical: vs(6),
+    borderRadius: 999,
+  },
+  copyBtnText: { color: "white", fontFamily: "Poppins-Bold", fontSize: s(12) },
+
+  metaRow: {
+    marginTop: s(8),
+    paddingHorizontal: s(10),
+    flexDirection: "row",
+    flexWrap: "wrap",
+    justifyContent: "center",
+    gap: 8,
+  },
+
+  // ✅ NEW confidence badge
+  confidenceBadge: {
+    alignSelf: "center",
+    flexDirection: "row",
+    alignItems: "center",
+    paddingHorizontal: 14,
+    paddingVertical: 6,
+    borderRadius: 999,
+    gap: 8,
+    borderWidth: 1,
+  },
+  confidenceLabel: {
+    fontFamily: "Poppins-Bold",
+    fontSize: 12,
+  },
+  confidenceDivider: {
+    width: 1,
+    height: 14,
+    backgroundColor: "#00000022",
+  },
+  confidencePercent: {
+    fontFamily: "Poppins-Bold",
+    fontSize: 13,
+  },
+
+  waterPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    backgroundColor: "#dcfce7",
+    borderWidth: 1,
+    borderColor: "#bbf7d0",
+    paddingHorizontal: s(10),
+    paddingVertical: vs(6),
+    borderRadius: 999,
+  },
+  waterText: { color: "#0f5132", fontFamily: "Poppins-Bold", fontSize: s(12) },
+
+  // ✅ Low confidence helper message
+  lowConfidenceBox: {
+    marginTop: s(10),
+    marginHorizontal: s(10),
+    backgroundColor: "#FFEBEE",
+    borderWidth: 1,
+    borderColor: "#FFCDD2",
+    borderRadius: 12,
+    paddingVertical: vs(10),
+    paddingHorizontal: s(10),
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: 8,
+  },
+  lowConfidenceText: {
+    flex: 1,
+    color: "#C62828",
+    fontFamily: "Poppins-Medium",
+    fontSize: s(12),
+    lineHeight: 16,
+  },
+
   sectionLabel: {
     fontFamily: "Poppins-Bold",
     marginLeft: s(10),
@@ -628,21 +897,6 @@ const styles = StyleSheet.create({
   postBtnDisabled: { opacity: 0.6 },
   postBtnText: { color: "white", fontFamily: "Poppins-Bold", fontSize: s(14) },
 
-  // ✅ Bottom-sheet caption modal styles
-  sheetOverlay: {
-    flex: 1,
-    backgroundColor: "rgba(0,0,0,0.35)",
-    justifyContent: "flex-end",
-  },
-  sheetWrap: {
-    padding: s(16),
-  },
-  sheetCard: {
-    backgroundColor: "white",
-    borderRadius: 16,
-    padding: s(14),
-  },
-
   modalHeader: {
     flexDirection: "row",
     alignItems: "center",
@@ -675,22 +929,20 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   modalPrimaryText: { color: "white", fontFamily: "Poppins-Bold" },
+
   captionOverlay: {
     flex: 1,
     backgroundColor: "rgba(0,0,0,0.35)",
   },
-
   captionWrap: {
     flex: 1,
     padding: s(16),
   },
-
   captionCard: {
     backgroundColor: "white",
     borderRadius: 16,
     padding: s(14),
   },
-  // approximate 10 lines: lineHeight(18) * 10 = 180, + padding
   captionScrollBox: {
     maxHeight: vs(210),
     borderWidth: 1,
@@ -698,10 +950,9 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     backgroundColor: "#fafafa",
   },
-
   captionInput: {
-    minHeight: vs(90), // about 4 lines
-    maxHeight: vs(210), // about 10 lines (the cap)
+    minHeight: vs(90),
+    maxHeight: vs(210),
     borderWidth: 1,
     borderColor: "#e5e5e5",
     borderRadius: 12,

@@ -48,10 +48,10 @@ const MapScreen: FC = () => {
   const [mapScansRaw, setMapScansRaw] = useState<MapScanDoc[]>([]);
   const [loadingPosts, setLoadingPosts] = useState(true);
 
-  //  selection by ID for modal/highlight
+  // selection by ID for modal/highlight
   const [selectedId, setSelectedId] = useState<string | null>(null);
 
-  //  this ref is the REAL navigator index (updates instantly)
+  // real navigator index
   const indexRef = useRef<number>(0);
 
   const mapScans = useMemo(() => {
@@ -66,6 +66,8 @@ const MapScreen: FC = () => {
   }, [selectedId, mapScans]);
 
   useEffect(() => {
+    setLoadingPosts(true); // ✅ start loader before attaching snapshot
+
     const ref = collection(db, "map_scans");
     const q = query(
       ref,
@@ -85,10 +87,10 @@ const MapScreen: FC = () => {
         setMapScansRaw(posts);
         setLoadingPosts(false);
 
-        // ✅ keep indexRef valid if list changes
+        // keep indexRef valid if list changes
         if (indexRef.current >= posts.length) indexRef.current = 0;
 
-        // ✅ if selectedId disappears, clear it
+        // if selectedId disappears, clear it
         setSelectedId((prev) => {
           if (!prev) return null;
           const stillExists = posts.some((p) => p.id === prev);
@@ -127,7 +129,7 @@ const MapScreen: FC = () => {
       const safeIndex =
         ((idx % mapScans.length) + mapScans.length) % mapScans.length;
 
-      indexRef.current = safeIndex; // ✅ update immediately
+      indexRef.current = safeIndex;
 
       const post = mapScans[safeIndex];
       if (!post) return;
@@ -148,7 +150,8 @@ const MapScreen: FC = () => {
     selectByIndex(indexRef.current - 1);
   }, [mapScans.length, selectByIndex]);
 
-  const showPostsLoading = loadingPosts && mapScans.length === 0;
+  // ✅ show loader overlay while still fetching posts (even if map is already visible)
+  const showPostsLoadingOverlay = loadingPosts;
 
   if (permissionDenied || servicesDisabled) {
     return (
@@ -173,7 +176,7 @@ const MapScreen: FC = () => {
     return (
       <View style={styles.loadingContainer}>
         <ActivityIndicator size="large" color="green" />
-        <Text>Getting your location...</Text>
+        <Text style={{ marginTop: 10 }}>Getting your location...</Text>
       </View>
     );
   }
@@ -195,27 +198,34 @@ const MapScreen: FC = () => {
         }}
         onPress={() => setSelectedId(null)}
       >
-        {mapScans.map((post, idx) => {
-          return (
-            <Marker
-              key={post.id}
-              coordinate={{
-                latitude: Number(post.location.latitude),
-                longitude: Number(post.location.longitude),
-              }}
-              pinColor={"green"}
-              title={post.plant?.scientificName ?? "Unknown"}
-              description={post.caption ?? ""}
-              onPress={() => {
-                // ✅ when user taps a marker, sync indexRef too
-                indexRef.current = idx;
-                setSelectedId(post.id);
-                focusPost(post);
-              }}
-            />
-          );
-        })}
+        {mapScans.map((post, idx) => (
+          <Marker
+            key={post.id}
+            coordinate={{
+              latitude: Number(post.location.latitude),
+              longitude: Number(post.location.longitude),
+            }}
+            pinColor={"green"}
+            title={post.plant?.scientificName ?? "Unknown"}
+            description={post.caption ?? ""}
+            onPress={() => {
+              indexRef.current = idx;
+              setSelectedId(post.id);
+              focusPost(post);
+            }}
+          />
+        ))}
       </MapView>
+
+      {/* ✅ Loader overlay (shows while fetching Firestore posts) */}
+      {showPostsLoadingOverlay && (
+        <View style={styles.postsLoadingOverlay} pointerEvents="none">
+          <View style={styles.postsLoadingCard}>
+            <ActivityIndicator color="white" />
+            <Text style={styles.postsLoadingText}>Loading map posts...</Text>
+          </View>
+        </View>
+      )}
 
       <View style={styles.navControls} pointerEvents="box-none">
         <View pointerEvents="auto" style={{ flexDirection: "row", gap: 10 }}>
@@ -243,10 +253,13 @@ const MapScreen: FC = () => {
         </View>
       </View>
 
-      {showPostsLoading && (
-        <View style={styles.postsLoading}>
-          <ActivityIndicator />
-          <Text style={{ marginTop: 8 }}>Loading map posts...</Text>
+      {/* ✅ Optional: show a small message if loaded but there are no posts */}
+      {!loadingPosts && mapScans.length === 0 && (
+        <View style={styles.emptyState}>
+          <Text style={{ fontWeight: "700" }}>No posts yet</Text>
+          <Text style={{ marginTop: 4, opacity: 0.7 }}>
+            Be the first to scan and post a plant 🌿
+          </Text>
         </View>
       )}
 
@@ -263,15 +276,7 @@ const MapScreen: FC = () => {
 
 const styles = StyleSheet.create({
   loadingContainer: { flex: 1, justifyContent: "center", alignItems: "center" },
-  postsLoading: {
-    position: "absolute",
-    bottom: 20,
-    alignSelf: "center",
-    backgroundColor: "white",
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    borderRadius: 12,
-  },
+
   navControls: {
     position: "absolute",
     top: 16,
@@ -286,6 +291,43 @@ const styles = StyleSheet.create({
   },
   navBtnDisabled: { opacity: 0.5 },
   navText: { fontWeight: "700" },
+
+  // ✅ overlay loader styles
+  postsLoadingOverlay: {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    zIndex: 9999,
+    justifyContent: "center",
+    alignItems: "center",
+  },
+  postsLoadingCard: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    backgroundColor: "rgba(0,0,0,0.75)",
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    borderRadius: 12,
+  },
+  postsLoadingText: {
+    color: "white",
+    fontWeight: "700",
+  },
+
+  //  empty state
+  emptyState: {
+    position: "absolute",
+    bottom: 24,
+    alignSelf: "center",
+    backgroundColor: "white",
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    borderRadius: 12,
+    elevation: 3,
+  },
 });
 
 export default MapScreen;

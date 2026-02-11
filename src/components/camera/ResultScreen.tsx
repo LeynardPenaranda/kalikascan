@@ -8,8 +8,6 @@ import {
   Modal,
   TextInput,
   ActivityIndicator,
-  KeyboardAvoidingView,
-  Platform,
   Pressable,
   Keyboard,
 } from "react-native";
@@ -18,6 +16,8 @@ import { useSelector } from "react-redux";
 import type { RootState } from "../../store/store";
 import { Ionicons } from "@expo/vector-icons";
 import { s, vs } from "react-native-size-matters";
+import * as Clipboard from "expo-clipboard";
+
 import ResultImageCarousel from "./ResultImageCarousel";
 import { AppColors } from "../../styles/colors";
 import AppheaderText from "../ui/AppheaderText";
@@ -40,11 +40,13 @@ const ResultScreen: FC = () => {
   const { showAlert } = useAlert();
 
   const lastScan = useSelector((s: RootState) => s.scanImagesSlice.lastScan);
+
   const Plantsummary = lastScan?.summary;
   const PlantDescription = Plantsummary?.topSuggestion;
 
-  const { latitude, longitude, errorMsg } = useLocation();
+  const { errorMsg } = useLocation();
   const scanLocation = lastScan?.location;
+
   const [isPostModalOpen, setIsPostModalOpen] = useState(false);
   const [caption, setCaption] = useState("");
   const [posting, setPosting] = useState(false);
@@ -53,7 +55,105 @@ const ResultScreen: FC = () => {
   const [hasPosted, setHasPosted] = useState(false);
   const [checkingPosted, setCheckingPosted] = useState(false);
 
+  // Keyboard handling
+  const [kbHeight, setKbHeight] = useState(0);
+  const [kbVisible, setKbVisible] = useState(false);
+
+  useEffect(() => {
+    const show = Keyboard.addListener("keyboardDidShow", (e) => {
+      setKbVisible(true);
+      setKbHeight(e.endCoordinates.height);
+    });
+    const hide = Keyboard.addListener("keyboardDidHide", () => {
+      setKbVisible(false);
+      setKbHeight(0);
+    });
+
+    return () => {
+      show.remove();
+      hide.remove();
+    };
+  }, []);
+
   const images = useMemo(() => Plantsummary?.imageUrls ?? [], [Plantsummary]);
+
+  // confidence helper (green -> red)
+  const getConfidence = (p?: number | null) => {
+    if (typeof p !== "number") return null;
+
+    // clamp 0..1
+    const clamped = Math.max(0, Math.min(1, p));
+    const percent = Math.round(clamped * 100);
+
+    if (clamped >= 0.85)
+      return {
+        value: clamped,
+        percent,
+        label: "High",
+        color: "#2E7D32",
+        bg: "#E8F5E9",
+        border: "#C8E6C9",
+      };
+
+    if (clamped >= 0.6)
+      return {
+        value: clamped,
+        percent,
+        label: "Medium",
+        color: "#F9A825",
+        bg: "#FFF8E1",
+        border: "#FFECB3",
+      };
+
+    return {
+      value: clamped,
+      percent,
+      label: "Low",
+      color: "#C62828",
+      bg: "#FFEBEE",
+      border: "#FFCDD2",
+    };
+  };
+
+  // CONFIDENCE (prefer scan-level probability, fallback to topSuggestion probability)
+  const topProbability = useMemo(() => {
+    const p =
+      typeof Plantsummary?.probability === "number"
+        ? Plantsummary.probability
+        : typeof PlantDescription?.probability === "number"
+          ? PlantDescription.probability
+          : null;
+
+    return typeof p === "number" ? Math.max(0, Math.min(1, p)) : null;
+  }, [Plantsummary?.probability, PlantDescription?.probability]);
+
+  const confidence = useMemo(
+    () => getConfidence(topProbability),
+    [topProbability],
+  );
+
+  //  LOW confidence helper message
+  const lowConfidenceMessage = useMemo(() => {
+    if (!confidence) return null;
+    if (confidence.label !== "Low") return null;
+
+    return "Low confidence. Try scanning again with better lighting and multiple angles (leaves, bark, full shape). If you think it still looks correct, you can post it to the map so experts can validate it.";
+  }, [confidence]);
+
+  // WATERING min/max
+  const wateringRange = useMemo(() => {
+    const min =
+      typeof Plantsummary?.watering?.min === "number"
+        ? Plantsummary.watering.min
+        : null;
+    const max =
+      typeof Plantsummary?.watering?.max === "number"
+        ? Plantsummary.watering.max
+        : null;
+
+    if (min === null && max === null) return null;
+    return { min, max };
+  }, [Plantsummary?.watering?.min, Plantsummary?.watering?.max]);
 
   const goHomeAndReset = () => {
     navigation.reset({
@@ -100,21 +200,43 @@ const ResultScreen: FC = () => {
     };
   }, [Plantsummary]);
 
+  const isPostDisabled = posting || hasPosted || checkingPosted;
+
   const openPostModal = () => {
-    if (posting || hasPosted || checkingPosted) return;
+    if (isPostDisabled) return;
     setIsPostModalOpen(true);
   };
 
   const closePostModal = () => {
     if (posting) return;
+    Keyboard.dismiss();
     setIsPostModalOpen(false);
     setCaption("");
     setBarangay("");
     setPurok("");
   };
 
+  const handleCopyScientificName = async () => {
+    const text = PlantDescription?.name?.trim();
+    if (!text) {
+      showAlert({
+        type: "warning",
+        message: "Nothing to copy",
+        description: "No scientific name available.",
+      });
+      return;
+    }
+
+    await Clipboard.setStringAsync(text);
+    showAlert({
+      type: "success",
+      message: "Copied!",
+      description: "Scientific name copied to clipboard.",
+    });
+  };
+
   const handleConfirmPost = async () => {
-    if (posting || hasPosted || checkingPosted) return;
+    if (isPostDisabled) return;
 
     try {
       const uid = auth.currentUser?.uid;
@@ -157,6 +279,7 @@ const ResultScreen: FC = () => {
 
       const uniquePostKey = buildUniquePostKey({ uid, summary: Plantsummary });
       const already = await hasUserPostedScan({ uid, uniquePostKey });
+
       if (already) {
         setHasPosted(true);
         closePostModal();
@@ -231,7 +354,7 @@ const ResultScreen: FC = () => {
     );
   }
 
-  const isPostDisabled = posting || hasPosted || checkingPosted;
+  const scientificName = PlantDescription?.name ?? "Unknown";
 
   return (
     <View style={styles.container}>
@@ -247,9 +370,88 @@ const ResultScreen: FC = () => {
         </View>
 
         <View>
-          <AppheaderText style={{ textAlign: "center", fontSize: s(35) }}>
-            {PlantDescription?.name}
-          </AppheaderText>
+          {/* Scientific name + Copy */}
+          <View style={styles.titleRow}>
+            <AppheaderText style={styles.titleText}>
+              {scientificName}
+            </AppheaderText>
+
+            <TouchableOpacity
+              style={styles.copyBtn}
+              onPress={handleCopyScientificName}
+              activeOpacity={0.8}
+            >
+              <Ionicons name="copy-outline" size={18} color="white" />
+              <Text style={styles.copyBtnText}>Copy</Text>
+            </TouchableOpacity>
+          </View>
+
+          {/* ✅ Confidence badge (RED/GREEN) + Watering */}
+          {(confidence || wateringRange) && (
+            <View style={styles.metaRow}>
+              {confidence && (
+                <View
+                  style={[
+                    styles.confidenceBadge,
+                    {
+                      backgroundColor: confidence.bg,
+                      borderColor: confidence.border,
+                    },
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.confidenceLabel,
+                      { color: confidence.color },
+                    ]}
+                  >
+                    Confidence: {confidence.label}
+                  </Text>
+
+                  <View style={styles.confidenceDivider} />
+
+                  <Text
+                    style={[
+                      styles.confidencePercent,
+                      { color: confidence.color },
+                    ]}
+                  >
+                    {confidence.percent}%
+                  </Text>
+                </View>
+              )}
+
+              {wateringRange && (
+                <View style={styles.waterPill}>
+                  <Ionicons name="water-outline" size={16} color="#0f5132" />
+                  <Text style={styles.waterText}>
+                    Water/day:{" "}
+                    {typeof wateringRange.min === "number"
+                      ? wateringRange.min
+                      : "N/A"}
+                    {" - "}
+                    {typeof wateringRange.max === "number"
+                      ? wateringRange.max
+                      : "N/A"}
+                  </Text>
+                </View>
+              )}
+            </View>
+          )}
+
+          {/* ✅ Low confidence helper message */}
+          {lowConfidenceMessage && (
+            <View style={styles.lowConfidenceBox}>
+              <Ionicons
+                name="information-circle-outline"
+                size={18}
+                color="#C62828"
+              />
+              <Text style={styles.lowConfidenceText}>
+                {lowConfidenceMessage}
+              </Text>
+            </View>
+          )}
 
           {/* Common Names */}
           <View>
@@ -498,23 +700,23 @@ const ResultScreen: FC = () => {
         </TouchableOpacity>
       </View>
 
-      {/*  Post Modal (Keyboard-safe Bottom Sheet) */}
+      {/* Post Modal */}
       <Modal
         visible={isPostModalOpen}
         transparent
         animationType="fade"
         onRequestClose={closePostModal}
       >
-        <Pressable style={styles.sheetOverlay} onPress={Keyboard.dismiss}>
-          <KeyboardAvoidingView
-            behavior={Platform.OS === "ios" ? "padding" : "height"}
-            style={styles.sheetOverlay}
+        <Pressable style={styles.captionOverlay} onPress={Keyboard.dismiss}>
+          <View
+            style={[
+              styles.captionWrap,
+              kbVisible
+                ? { justifyContent: "flex-end", paddingBottom: kbHeight }
+                : { justifyContent: "center", paddingBottom: 0 },
+            ]}
           >
-            {/* tap outside closes */}
-            <Pressable style={{ flex: 1 }} onPress={closePostModal} />
-
-            {/* bottom sheet */}
-            <View style={styles.sheetCard}>
+            <Pressable style={styles.captionCard} onPress={() => {}}>
               <View style={styles.modalHeader}>
                 <Text style={styles.modalTitle}>Post to Map</Text>
                 <TouchableOpacity onPress={closePostModal} disabled={posting}>
@@ -522,50 +724,63 @@ const ResultScreen: FC = () => {
                 </TouchableOpacity>
               </View>
 
-              {/*  scroll inside so keyboard won’t hide fields */}
-              <ScrollView
-                showsVerticalScrollIndicator={false}
-                keyboardShouldPersistTaps="handled"
-                contentContainerStyle={{ paddingBottom: s(10) }}
-              >
-                <View style={{ width: "100%", marginBottom: s(10) }}>
-                  <ImageMapCarousel images={images} />
+              <View style={{ width: "100%", marginBottom: s(10) }}>
+                <ImageMapCarousel images={images} />
+              </View>
+
+              {/* ✅ low confidence reminder inside modal too */}
+              {lowConfidenceMessage && (
+                <View style={[styles.lowConfidenceBox, { marginTop: 0 }]}>
+                  <Ionicons
+                    name="information-circle-outline"
+                    size={18}
+                    color="#C62828"
+                  />
+                  <Text style={styles.lowConfidenceText}>
+                    {lowConfidenceMessage}
+                  </Text>
                 </View>
+              )}
 
-                <Text style={styles.helperText}>
-                  Providing the barangay and purok helps experts accurately
-                  locate the plant or tree and improves map records.
-                </Text>
-                <Text style={styles.captionLabel}>Barangay (optional)</Text>
-                <TextInput
-                  value={barangay}
-                  onChangeText={setBarangay}
-                  placeholder="e.g., Barangay 06"
-                  style={styles.smallInput}
-                  editable={!posting}
-                />
+              <Text style={styles.helperText}>
+                Providing the barangay and purok helps experts accurately locate
+                the plant or tree and improves map records.
+              </Text>
 
-                <Text style={styles.captionLabel}>
-                  Purok / Sitio (optional)
-                </Text>
-                <TextInput
-                  value={purok}
-                  onChangeText={setPurok}
-                  placeholder="e.g., Purok 3"
-                  style={styles.smallInput}
-                  editable={!posting}
-                />
+              <Text style={styles.captionLabel}>Barangay (optional)</Text>
+              <TextInput
+                value={barangay}
+                onChangeText={setBarangay}
+                placeholder="e.g., Barangay 06"
+                style={styles.smallInput}
+                editable={!posting}
+              />
 
-                <Text style={styles.captionLabel}>Caption (optional)</Text>
+              <Text style={styles.captionLabel}>Purok / Sitio (optional)</Text>
+              <TextInput
+                value={purok}
+                onChangeText={setPurok}
+                placeholder="e.g., Purok 3"
+                style={styles.smallInput}
+                editable={!posting}
+              />
 
+              <Text style={styles.captionLabel}>Caption (optional)</Text>
+
+              <ScrollView
+                style={styles.captionScrollBox}
+                nestedScrollEnabled
+                keyboardShouldPersistTaps="handled"
+                showsVerticalScrollIndicator={false}
+              >
                 <TextInput
                   value={caption}
                   onChangeText={setCaption}
                   placeholder="Write something about this scan..."
                   style={styles.captionInput}
                   multiline
-                  maxLength={180}
                   editable={!posting}
+                  maxLength={180}
                   textAlignVertical="top"
                 />
               </ScrollView>
@@ -596,8 +811,8 @@ const ResultScreen: FC = () => {
                   )}
                 </TouchableOpacity>
               </View>
-            </View>
-          </KeyboardAvoidingView>
+            </Pressable>
+          </View>
         </Pressable>
       </Modal>
     </View>
@@ -625,6 +840,96 @@ const styles = StyleSheet.create({
     backgroundColor: "#0000004d",
     alignItems: "center",
     justifyContent: "center",
+  },
+
+  titleRow: {
+    flexDirection: "column",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: s(10),
+    paddingHorizontal: s(10),
+    marginTop: s(10),
+  },
+  titleText: { textAlign: "center", fontSize: s(28), flexShrink: 1 },
+  copyBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    backgroundColor: "#2E7D32",
+    paddingHorizontal: s(10),
+    paddingVertical: vs(6),
+    borderRadius: 999,
+  },
+  copyBtnText: { color: "white", fontFamily: "Poppins-Bold", fontSize: s(12) },
+
+  metaRow: {
+    marginTop: s(8),
+    paddingHorizontal: s(10),
+    flexDirection: "row",
+    flexWrap: "wrap",
+    justifyContent: "center",
+    gap: 8,
+  },
+
+  // ✅ NEW badge like your sample (Confidence: label | percent) w/ red & green
+  confidenceBadge: {
+    alignSelf: "center",
+    flexDirection: "row",
+    alignItems: "center",
+    paddingHorizontal: 14,
+    paddingVertical: 6,
+    borderRadius: 999,
+    gap: 8,
+    borderWidth: 1,
+  },
+  confidenceLabel: {
+    fontFamily: "Poppins-Bold",
+    fontSize: 12,
+  },
+  confidenceDivider: {
+    width: 1,
+    height: 14,
+    backgroundColor: "#00000022",
+  },
+  confidencePercent: {
+    fontFamily: "Poppins-Bold",
+    fontSize: 13,
+  },
+
+  // Water pill
+  waterPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    backgroundColor: "#dcfce7",
+    borderWidth: 1,
+    borderColor: "#bbf7d0",
+    paddingHorizontal: s(10),
+    paddingVertical: vs(6),
+    borderRadius: 999,
+  },
+  waterText: { color: "#0f5132", fontFamily: "Poppins-Bold", fontSize: s(12) },
+
+  // ✅ Low confidence helper message
+  lowConfidenceBox: {
+    marginTop: s(10),
+    marginHorizontal: s(10),
+    backgroundColor: "#FFEBEE",
+    borderWidth: 1,
+    borderColor: "#FFCDD2",
+    borderRadius: 12,
+    paddingVertical: vs(10),
+    paddingHorizontal: s(10),
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: 8,
+  },
+  lowConfidenceText: {
+    flex: 1,
+    color: "#C62828",
+    fontFamily: "Poppins-Medium",
+    fontSize: s(12),
+    lineHeight: 16,
   },
 
   bottomBar: {
@@ -671,17 +976,6 @@ const styles = StyleSheet.create({
     fontSize: s(14),
   },
 
-  modalOverlay: {
-    flex: 1,
-    backgroundColor: "rgba(0,0,0,0.35)",
-    justifyContent: "center",
-    padding: s(16),
-  },
-  modalCard: {
-    backgroundColor: "white",
-    borderRadius: 16,
-    padding: s(14),
-  },
   modalHeader: {
     flexDirection: "row",
     alignItems: "center",
@@ -703,16 +997,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: s(10),
     backgroundColor: "#fafafa",
     marginBottom: s(10),
-  },
-
-  captionInput: {
-    minHeight: vs(90),
-    borderWidth: 1,
-    borderColor: "#e5e5e5",
-    borderRadius: 12,
-    padding: s(10),
-    textAlignVertical: "top",
-    backgroundColor: "#fafafa",
   },
 
   modalRow: {
@@ -789,18 +1073,37 @@ const styles = StyleSheet.create({
     color: "#666",
     textAlign: "center",
   },
-  sheetOverlay: {
+
+  captionOverlay: {
     flex: 1,
     backgroundColor: "rgba(0,0,0,0.35)",
-    justifyContent: "flex-end",
   },
-
-  sheetCard: {
+  captionWrap: {
+    flex: 1,
+    padding: s(16),
+  },
+  captionCard: {
     backgroundColor: "white",
-    borderTopLeftRadius: 18,
-    borderTopRightRadius: 18,
+    borderRadius: 16,
     padding: s(14),
-    maxHeight: "85%",
+  },
+  captionScrollBox: {
+    maxHeight: vs(210),
+    borderWidth: 1,
+    borderColor: "#e5e5e5",
+    borderRadius: 12,
+    backgroundColor: "#fafafa",
+  },
+  captionInput: {
+    minHeight: vs(90),
+    maxHeight: vs(210),
+    borderWidth: 1,
+    borderColor: "#e5e5e5",
+    borderRadius: 12,
+    padding: s(10),
+    backgroundColor: "#fafafa",
+    textAlignVertical: "top",
+    lineHeight: 18,
   },
 
   helperText: {

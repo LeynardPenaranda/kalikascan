@@ -1,3 +1,5 @@
+// utils/plantIdSummary.ts
+
 type Location = { latitude: number; longitude: number };
 
 export type IsPlantSummary = {
@@ -23,6 +25,11 @@ export type SimilarImageSummary = {
   license_name?: string;
 };
 
+export type WateringRangeSummary = {
+  min: number | null;
+  max: number | null;
+};
+
 export type TopSuggestionSummary = {
   id: string | null;
   name: string | null;
@@ -46,7 +53,9 @@ export type TopSuggestionSummary = {
   toxicity: string | null;
   best_watering: string | null;
 
-  watering: any | null;
+  // ✅ IMPORTANT: make this structured (not any)
+  watering: WateringRangeSummary | null;
+
   edible_parts: any | null;
 
   image: string | null; // details.image.value
@@ -62,10 +71,31 @@ export type PlantScanSummary = {
   modelVersion: string | null;
 
   isPlant: IsPlantSummary;
+
+  // ✅ NEW root fields (so ResultScreen can do Plantsummary.probability + Plantsummary.watering)
+  probability: number | null; // scan-level confidence (same as isPlant.probability)
+  watering: WateringRangeSummary | null; // min/max per day
+
   topSuggestion: TopSuggestionSummary | null;
 
   createdAtLocal: number;
 };
+
+function parseWateringRange(input: any): WateringRangeSummary | null {
+  if (!input || typeof input !== "object") return null;
+
+  const min =
+    typeof input.min === "number" && Number.isFinite(input.min)
+      ? input.min
+      : null;
+  const max =
+    typeof input.max === "number" && Number.isFinite(input.max)
+      ? input.max
+      : null;
+
+  if (min === null && max === null) return null;
+  return { min, max };
+}
 
 export function buildPlantScanSummary(params: {
   location: Location;
@@ -79,6 +109,12 @@ export function buildPlantScanSummary(params: {
   const top = suggestions?.[0];
   const details = top?.details ?? {};
 
+  const isPlantProbability =
+    typeof isPlant?.probability === "number" ? isPlant.probability : null;
+
+  // ✅ water range typically lives under details.watering
+  const wateringFromDetails = parseWateringRange(details?.watering);
+
   return {
     provider: "plantid",
     location: params.location,
@@ -88,12 +124,15 @@ export function buildPlantScanSummary(params: {
     modelVersion: r?.model_version ?? null,
 
     isPlant: {
-      probability:
-        typeof isPlant?.probability === "number" ? isPlant.probability : null,
+      probability: isPlantProbability,
       threshold:
         typeof isPlant?.threshold === "number" ? isPlant.threshold : null,
       binary: typeof isPlant?.binary === "boolean" ? isPlant.binary : null,
     },
+
+    // ✅ NEW root fields your ResultScreen expects
+    probability: isPlantProbability,
+    watering: wateringFromDetails,
 
     topSuggestion: top
       ? {
@@ -126,12 +165,13 @@ export function buildPlantScanSummary(params: {
           toxicity: details?.toxicity ?? null,
           best_watering: details?.best_watering ?? null,
 
-          watering: details?.watering ?? null,
+          // ✅ keep watering here too (optional but helpful)
+          watering: wateringFromDetails,
+
           edible_parts: details?.edible_parts ?? null,
 
           image: details?.image?.value ?? null,
 
-          // ✅ include similar_images (light version)
           similar_images: Array.isArray(top?.similar_images)
             ? top.similar_images
                 .filter((img: any) => !!img?.url)

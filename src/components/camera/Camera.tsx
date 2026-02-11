@@ -225,23 +225,14 @@ export default function Camera({ setIsCameraOpen }: CameraProps) {
 
   // Image picker function
   const pickFromGallery = async () => {
-    if (openingImage) return; // prevents double tap
+    if (openingImage) return;
     setOpeningImage(true);
 
     try {
-      // wait for location check
-      if (isLoading) return;
-
-      if (servicesDisabled || permissionDenied) {
-        setShowLocationAlert(true);
+      if (isLoading) {
+        Alert.alert("Getting location…", "Try again in a moment.");
         return;
       }
-
-      if (!latitude || !longitude) {
-        Alert.alert("Getting location…", "Please wait a moment and try again.");
-        return;
-      }
-
       const { status } =
         await ImagePicker.requestMediaLibraryPermissionsAsync();
       if (status !== "granted") {
@@ -272,19 +263,25 @@ export default function Camera({ setIsCameraOpen }: CameraProps) {
       }));
 
       setPhotos((prev) => [...prev, ...newPhotos].slice(0, 3));
-      setRequiresPickedLocation(true); // ✅ gallery scans need a chosen location
-      setPickedLocation(null); // optional: reset old picked location
 
-      // show message while opening the map modal
+      //  Force user to pick a location for gallery scans
+      setRequiresPickedLocation(true);
+      setPickedLocation(null);
+
+      // If location services are disabled, show your alert
+      if (servicesDisabled || permissionDenied) {
+        setShowLocationAlert(true);
+        return;
+      }
+
+      //  Open the map modal even if GPS coords are not ready
       showOpeningMapMessage();
-
-      // open modal after a tiny delay so "Opening map..." can be seen
       setTimeout(() => setIsLocationModalOpen(true), 150);
     } catch (e) {
       console.log("pickFromGallery error:", e);
       Alert.alert("Error", "Something went wrong while opening your gallery.");
     } finally {
-      setOpeningImage(false); // ✅ always resets
+      setOpeningImage(false);
     }
   };
 

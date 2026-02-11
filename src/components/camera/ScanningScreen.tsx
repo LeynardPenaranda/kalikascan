@@ -80,9 +80,7 @@ const ScanningScreen: FC<Props> = ({
         {status === "loading" ? (
           <>
             <ActivityIndicator size="large" color="white" />
-            <Text style={styles.subtitle}>
-              Uploading photos + Identifying… 🌿
-            </Text>
+            <Text style={styles.subtitle}>We're scanning your photo 🌿</Text>
           </>
         ) : status === "failed" ? (
           <Text style={styles.subtitle}>❌ {error}</Text>
