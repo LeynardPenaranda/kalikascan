@@ -1,8 +1,13 @@
-import { FC, useEffect, useMemo, useState } from "react";
-import { StyleSheet, View, Text, ActivityIndicator } from "react-native";
-import MapView, { Marker } from "react-native-maps";
+import { FC, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  StyleSheet,
+  View,
+  Text,
+  ActivityIndicator,
+  TouchableOpacity,
+} from "react-native";
+import MapView, { Marker, Region } from "react-native-maps";
 import useLocation from "../../hooks/useLocation";
-import { catbaloganPlants, PlantData } from "../../utils/plantsData";
 import MapModal from "./MapModal";
 import PermissionFallback from "../../components/PermissionFallback";
 
@@ -16,28 +21,58 @@ import {
 } from "firebase/firestore";
 import type { MapScanDoc } from "../../api/fetch-firebase-docs/mapScans";
 
+function isValidCoord(lat: any, lng: any) {
+  const latNum = Number(lat);
+  const lngNum = Number(lng);
+
+  if (!Number.isFinite(latNum) || !Number.isFinite(lngNum)) return false;
+  if (latNum < -90 || latNum > 90) return false;
+  if (lngNum < -180 || lngNum > 180) return false;
+  if (latNum === 0 && lngNum === 0) return false;
+
+  return true;
+}
+
 const MapScreen: FC = () => {
   const {
     latitude,
     longitude,
-    errorMsg,
     isLoading,
     permissionDenied,
     servicesDisabled,
     retry,
   } = useLocation();
 
-  const [selectedPlant, setSelectedPlant] = useState<PlantData | null>(null);
-  const [selectedPost, setSelectedPost] = useState<MapScanDoc | null>(null);
+  const mapRef = useRef<MapView | null>(null);
 
-  // ✅ Firestore posts (real-time)
-  const [mapScans, setMapScans] = useState<MapScanDoc[]>([]);
+  const [mapScansRaw, setMapScansRaw] = useState<MapScanDoc[]>([]);
   const [loadingPosts, setLoadingPosts] = useState(true);
 
+  //  selection by ID for modal/highlight
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+
+  //  this ref is the REAL navigator index (updates instantly)
+  const indexRef = useRef<number>(0);
+
+  const mapScans = useMemo(() => {
+    return mapScansRaw.filter((p) =>
+      isValidCoord(p?.location?.latitude, p?.location?.longitude),
+    );
+  }, [mapScansRaw]);
+
+  const selectedPost = useMemo(() => {
+    if (!selectedId) return null;
+    return mapScans.find((p) => p.id === selectedId) ?? null;
+  }, [selectedId, mapScans]);
+
   useEffect(() => {
-    // ✅ Real-time listener
     const ref = collection(db, "map_scans");
-    const q = query(ref, orderBy("createdAt", "desc"), limit(200));
+    const q = query(
+      ref,
+      orderBy("createdAt", "desc"),
+      orderBy("__name__", "desc"),
+      limit(200),
+    );
 
     const unsub = onSnapshot(
       q,
@@ -47,8 +82,18 @@ const MapScreen: FC = () => {
           ...(d.data() as Omit<MapScanDoc, "id">),
         }));
 
-        setMapScans(posts);
+        setMapScansRaw(posts);
         setLoadingPosts(false);
+
+        // ✅ keep indexRef valid if list changes
+        if (indexRef.current >= posts.length) indexRef.current = 0;
+
+        // ✅ if selectedId disappears, clear it
+        setSelectedId((prev) => {
+          if (!prev) return null;
+          const stillExists = posts.some((p) => p.id === prev);
+          return stillExists ? prev : null;
+        });
       },
       (err) => {
         console.log("map_scans realtime error:", err);
@@ -58,6 +103,52 @@ const MapScreen: FC = () => {
 
     return () => unsub();
   }, []);
+
+  const focusPost = useCallback((post: MapScanDoc) => {
+    const lat = Number(post.location.latitude);
+    const lng = Number(post.location.longitude);
+
+    if (!isValidCoord(lat, lng)) return;
+
+    const region: Region = {
+      latitude: lat,
+      longitude: lng,
+      latitudeDelta: 0.005,
+      longitudeDelta: 0.005,
+    };
+
+    mapRef.current?.animateToRegion(region, 350);
+  }, []);
+
+  const selectByIndex = useCallback(
+    (idx: number) => {
+      if (mapScans.length === 0) return;
+
+      const safeIndex =
+        ((idx % mapScans.length) + mapScans.length) % mapScans.length;
+
+      indexRef.current = safeIndex; // ✅ update immediately
+
+      const post = mapScans[safeIndex];
+      if (!post) return;
+
+      setSelectedId(post.id);
+      focusPost(post);
+    },
+    [mapScans, focusPost],
+  );
+
+  const handleNext = useCallback(() => {
+    if (mapScans.length === 0) return;
+    selectByIndex(indexRef.current + 1);
+  }, [mapScans.length, selectByIndex]);
+
+  const handlePrev = useCallback(() => {
+    if (mapScans.length === 0) return;
+    selectByIndex(indexRef.current - 1);
+  }, [mapScans.length, selectByIndex]);
+
+  const showPostsLoading = loadingPosts && mapScans.length === 0;
 
   if (permissionDenied || servicesDisabled) {
     return (
@@ -87,59 +178,71 @@ const MapScreen: FC = () => {
     );
   }
 
-  const showPostsLoading = loadingPosts && mapScans.length === 0;
-
   return (
     <>
       <MapView
+        ref={(r) => {
+          mapRef.current = r;
+        }}
         style={{ flex: 1 }}
         showsUserLocation
-        followsUserLocation
+        followsUserLocation={selectedId === null}
         initialRegion={{
           latitude,
           longitude,
-          latitudeDelta: 0.005,
-          longitudeDelta: 0.005,
+          latitudeDelta: 0.01,
+          longitudeDelta: 0.01,
         }}
-        onPress={() => {
-          setSelectedPlant(null);
-          setSelectedPost(null);
-        }}
+        onPress={() => setSelectedId(null)}
       >
-        {/* existing dataset markers */}
-        {catbaloganPlants.map((plant, index) => (
-          <Marker
-            key={`local-${index}`}
-            onPress={() => {
-              setSelectedPlant(plant);
-              setSelectedPost(null);
-            }}
-            coordinate={{
-              latitude: plant.latitude,
-              longitude: plant.longitude,
-            }}
-          />
-        ))}
-
-        {/* ✅ REAL-TIME Firestore map_scans markers */}
-        {mapScans.map((post) => (
-          <Marker
-            key={`post-${post.id}`}
-            coordinate={{
-              latitude: post.location.latitude,
-              longitude: post.location.longitude,
-            }}
-            onPress={() => {
-              setSelectedPost(post);
-              setSelectedPlant(null);
-            }}
-            title={post.plant?.scientificName ?? "Unknown"}
-            description={post.caption ?? ""}
-          />
-        ))}
+        {mapScans.map((post, idx) => {
+          return (
+            <Marker
+              key={post.id}
+              coordinate={{
+                latitude: Number(post.location.latitude),
+                longitude: Number(post.location.longitude),
+              }}
+              pinColor={"green"}
+              title={post.plant?.scientificName ?? "Unknown"}
+              description={post.caption ?? ""}
+              onPress={() => {
+                // ✅ when user taps a marker, sync indexRef too
+                indexRef.current = idx;
+                setSelectedId(post.id);
+                focusPost(post);
+              }}
+            />
+          );
+        })}
       </MapView>
 
-      {/* optional loading overlay */}
+      <View style={styles.navControls} pointerEvents="box-none">
+        <View pointerEvents="auto" style={{ flexDirection: "row", gap: 10 }}>
+          <TouchableOpacity
+            style={[
+              styles.navBtn,
+              mapScans.length === 0 && styles.navBtnDisabled,
+            ]}
+            onPress={handlePrev}
+            disabled={mapScans.length === 0}
+          >
+            <Text style={styles.navText}>Prev</Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={[
+              styles.navBtn,
+              mapScans.length === 0 && styles.navBtnDisabled,
+            ]}
+            onPress={handleNext}
+            disabled={mapScans.length === 0}
+          >
+            <Text style={styles.navText}>Next</Text>
+          </TouchableOpacity>
+        </View>
+      </View>
+
       {showPostsLoading && (
         <View style={styles.postsLoading}>
           <ActivityIndicator />
@@ -147,15 +250,11 @@ const MapScreen: FC = () => {
         </View>
       )}
 
-      {/* ✅ ONE modal that can show local plant OR firestore post */}
-      {(selectedPlant || selectedPost) && (
+      {selectedPost && (
         <MapModal
-          onClose={() => {
-            setSelectedPlant(null);
-            setSelectedPost(null);
-          }}
-          selectedPlant={selectedPlant}
+          visible={selectedPost != null}
           selectedPost={selectedPost}
+          onClose={() => setSelectedId(null)}
         />
       )}
     </>
@@ -163,11 +262,7 @@ const MapScreen: FC = () => {
 };
 
 const styles = StyleSheet.create({
-  loadingContainer: {
-    flex: 1,
-    justifyContent: "center",
-    alignItems: "center",
-  },
+  loadingContainer: { flex: 1, justifyContent: "center", alignItems: "center" },
   postsLoading: {
     position: "absolute",
     bottom: 20,
@@ -177,6 +272,20 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
     borderRadius: 12,
   },
+  navControls: {
+    position: "absolute",
+    top: 16,
+    alignSelf: "center",
+  },
+  navBtn: {
+    backgroundColor: "white",
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderRadius: 12,
+    elevation: 3,
+  },
+  navBtnDisabled: { opacity: 0.5 },
+  navText: { fontWeight: "700" },
 });
 
 export default MapScreen;

@@ -180,10 +180,6 @@ const ResultDetailsModal: FC<Props> = ({ visible, onClose, scan }) => {
         summary: scan,
         location: scanLocation,
         caption: caption.trim(),
-        userSnapshot: {
-          username: auth.currentUser?.displayName ?? "Unknown",
-          photoURL: auth.currentUser?.photoURL ?? "",
-        },
       });
 
       setPosting(false);

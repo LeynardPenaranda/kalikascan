@@ -231,7 +231,10 @@ const MyGardenScreen: FC = () => {
           />
         </View>
 
-        <TouchableOpacity onPress={() => navigation.navigate("ProfileScreen")}>
+        <TouchableOpacity
+          onPress={() => navigation.navigate("ProfileScreen")}
+          style={{ flex: 1, paddingLeft: s(10) }}
+        >
           <View>
             <View style={styles.nameRow}>
               <View style={styles.nameLeft}>
@@ -429,7 +432,7 @@ const styles = StyleSheet.create({
     width: "100%",
     height: vs(90),
     alignItems: "center",
-    justifyContent: "space-around",
+    justifyContent: "flex-start",
     paddingHorizontal: vs(20),
     flexDirection: "row",
     backgroundColor: "white",

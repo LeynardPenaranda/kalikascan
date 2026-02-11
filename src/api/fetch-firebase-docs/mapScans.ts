@@ -25,11 +25,19 @@ export type MapScanComment = {
   createdAt?: any;
 };
 
+export type UserRole = "regular" | "expert";
+
+export type MapScanUserSnapshot = {
+  username: string;
+  photoURL: string;
+  role: UserRole; // ✅ strict type
+};
+
 export type MapScanDoc = {
   id: string;
   uid: string;
 
-  /** ✅ NEW: Unique key so we can check if this scan was already posted by this user */
+  /** ✅ Unique key so we can check if this scan was already posted by this user */
   uniquePostKey: string;
 
   caption: string;
@@ -50,22 +58,12 @@ export type MapScanDoc = {
   comments: MapScanComment[];
   commentsCount: number;
 
-  userSnapshot?: {
-    username?: string;
-    photoURL?: string;
-  };
+  userSnapshot?: MapScanUserSnapshot;
 
   rawSummary?: PlantScanSummary;
 };
 
-/**
- * ✅ Helper:
- * Create a stable key that represents "this scan result".
- * - Uses scientificName + first image url (if available) to reduce duplicates.
- * - Also includes uid to make it "per user".
- *
- * NOTE: If you have a better stable ID (like lastScan.firestoreId), use that instead.
- */
+/** ✅ Helper: Create stable per-user key for "this scan result" */
 export function buildUniquePostKey(params: {
   uid: string;
   summary: PlantScanSummary;
@@ -73,9 +71,23 @@ export function buildUniquePostKey(params: {
   const top = params.summary?.topSuggestion;
   const scientificName = (top?.name ?? "unknown").trim().toLowerCase();
   const firstImg = (params.summary?.imageUrls?.[0] ?? "").trim().toLowerCase();
-
-  // Keep it short but consistent
   return `${params.uid}__${scientificName}__${firstImg}`;
+}
+
+async function getUserSnapshot(uid: string): Promise<MapScanUserSnapshot> {
+  const userRef = doc(db, "users", uid);
+  const snap = await getDoc(userRef);
+  if (!snap.exists()) {
+    return { username: "Unknown", photoURL: "", role: "regular" };
+  }
+
+  const data = snap.data() as any;
+
+  return {
+    username: data.displayName ?? data.username ?? "Unknown",
+    photoURL: data.photoURL ?? "",
+    role: data.role ?? (data.isExpert ? "expert" : "regular"),
+  };
 }
 
 export async function saveMapScan(params: {
@@ -83,7 +95,6 @@ export async function saveMapScan(params: {
   summary: PlantScanSummary;
   location: { latitude: number; longitude: number };
   caption: string;
-  userSnapshot?: { username?: string; photoURL?: string };
 }) {
   const ref = collection(db, "map_scans");
   const top = params.summary.topSuggestion;
@@ -93,21 +104,14 @@ export async function saveMapScan(params: {
     summary: params.summary,
   });
 
-  // ✅ OPTIONAL SAFETY: prevent duplicates at write-time (best effort)
-  // If you want hard prevention, you'd typically use a deterministic docId,
-  // but this is already good for UI + basic prevention.
-  const exists = await hasUserPostedScan({
-    uid: params.uid,
-    uniquePostKey,
-  });
-  if (exists) {
-    // return something meaningful
-    return "ALREADY_POSTED";
-  }
+  const exists = await hasUserPostedScan({ uid: params.uid, uniquePostKey });
+  if (exists) return "ALREADY_POSTED";
+
+  const userSnapshot = await getUserSnapshot(params.uid); // ✅ always includes role
 
   const docRef = await addDoc(ref, {
     uid: params.uid,
-    uniquePostKey, // ✅ store it
+    uniquePostKey,
     caption: params.caption,
     createdAt: serverTimestamp(),
 
@@ -122,11 +126,10 @@ export async function saveMapScan(params: {
 
     likes: [],
     expertValidatedBy: [],
-
     comments: [],
     commentsCount: 0,
 
-    userSnapshot: params.userSnapshot ?? null,
+    userSnapshot, // ✅ always has username/photoURL/role
     rawSummary: params.summary,
   });
 
@@ -184,7 +187,7 @@ export async function addCommentToMapScan(params: {
   });
 }
 
-/** ✅ Toggle like (adds uid if not liked, removes if already liked) */
+/** ✅ Toggle like */
 export async function toggleLikeMapScan(params: {
   postId: string;
   uid: string;
@@ -202,7 +205,7 @@ export async function toggleLikeMapScan(params: {
   });
 }
 
-/** ✅ Toggle expert validation (same as likes, but experts only in UI) */
+/** ✅ Toggle expert validation (UI should only show this to experts) */
 export async function toggleExpertValidate(params: {
   postId: string;
   expertUid: string;
@@ -228,7 +231,6 @@ export async function deleteMapScanByUniquePostKey(params: {
 }) {
   const { uid, uniquePostKey } = params;
 
-  // ✅ IMPORTANT: must match your real collection name
   const col = collection(db, "map_scans");
 
   const q = query(
