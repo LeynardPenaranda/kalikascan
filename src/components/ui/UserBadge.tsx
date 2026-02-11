@@ -1,5 +1,5 @@
 import { View, StyleSheet, ViewStyle, StyleProp } from "react-native";
-import { Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
+import { MaterialCommunityIcons, MaterialIcons } from "@expo/vector-icons";
 
 type Props = {
   role: "regular" | "expert" | null;
@@ -11,9 +11,9 @@ export default function UserBadge({ role, size = "sm", style }: Props) {
   const isExpert = role === "expert";
 
   const sizes = {
-    xs: { circle: 18, icon: 10 },
-    sm: { circle: 22, icon: 12 },
-    md: { circle: 28, icon: 16 },
+    xs: { circle: 18, icon: 12 },
+    sm: { circle: 22, icon: 16 },
+    md: { circle: 28, icon: 20 },
   };
 
   const { circle, icon } = sizes[size];
@@ -26,15 +26,26 @@ export default function UserBadge({ role, size = "sm", style }: Props) {
           width: circle,
           height: circle,
           borderRadius: circle / 2,
-          backgroundColor: isExpert ? "#0081dd" : "#E8F5E9",
-          borderColor: isExpert ? "white" : "#C8E6C9",
+        },
+
+        isExpert && {
+          backgroundColor: "#FFFFFF",
+          borderColor: "#DDE3EA",
+          borderWidth: 1.5,
+          elevation: 2,
+        },
+
+        !isExpert && {
+          backgroundColor: "#E8F5E9",
+          borderColor: "#C8E6C9",
           borderWidth: 2,
         },
+
         style,
       ]}
     >
       {isExpert ? (
-        <Ionicons name="checkmark" size={icon + 2} color="white" />
+        <MaterialIcons name="verified" size={icon * 1.25} color="#1DA1F2" />
       ) : (
         <MaterialCommunityIcons name="sprout" size={icon} color="#2E7D32" />
       )}
@@ -46,6 +57,5 @@ const styles = StyleSheet.create({
   badge: {
     justifyContent: "center",
     alignItems: "center",
-    borderWidth: 1,
   },
 });

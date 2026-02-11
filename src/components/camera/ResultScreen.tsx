@@ -10,6 +10,8 @@ import {
   ActivityIndicator,
   KeyboardAvoidingView,
   Platform,
+  Pressable,
+  Keyboard,
 } from "react-native";
 import { useNavigation } from "@react-navigation/native";
 import { useSelector } from "react-redux";
@@ -42,12 +44,12 @@ const ResultScreen: FC = () => {
   const PlantDescription = Plantsummary?.topSuggestion;
 
   const { latitude, longitude, errorMsg } = useLocation();
-  const scanLocation = lastScan?.location; // location from the scan (could be null)
+  const scanLocation = lastScan?.location;
   const [isPostModalOpen, setIsPostModalOpen] = useState(false);
   const [caption, setCaption] = useState("");
   const [posting, setPosting] = useState(false);
-
-  // ✅ NEW: dynamic posted state (real Firestore check)
+  const [barangay, setBarangay] = useState("");
+  const [purok, setPurok] = useState("");
   const [hasPosted, setHasPosted] = useState(false);
   const [checkingPosted, setCheckingPosted] = useState(false);
 
@@ -60,7 +62,6 @@ const ResultScreen: FC = () => {
     });
   };
 
-  // ✅ Check Firestore if user already posted this scan
   useEffect(() => {
     let alive = true;
 
@@ -86,7 +87,6 @@ const ResultScreen: FC = () => {
 
         if (alive) setHasPosted(already);
       } catch {
-        // if query fails, don’t block posting (fail-open)
         if (alive) setHasPosted(false);
       } finally {
         if (alive) setCheckingPosted(false);
@@ -109,6 +109,8 @@ const ResultScreen: FC = () => {
     if (posting) return;
     setIsPostModalOpen(false);
     setCaption("");
+    setBarangay("");
+    setPurok("");
   };
 
   const handleConfirmPost = async () => {
@@ -144,7 +146,6 @@ const ResultScreen: FC = () => {
         return;
       }
 
-      // ✅ Use scan location (picked pin OR GPS), not live GPS
       if (!scanLocation) {
         showAlert({
           type: "warning",
@@ -154,13 +155,11 @@ const ResultScreen: FC = () => {
         return;
       }
 
-      // ✅ Final safety check right before posting
       const uniquePostKey = buildUniquePostKey({ uid, summary: Plantsummary });
       const already = await hasUserPostedScan({ uid, uniquePostKey });
       if (already) {
         setHasPosted(true);
-        setIsPostModalOpen(false);
-        setCaption("");
+        closePostModal();
         showAlert({
           type: "info",
           message: "Already posted",
@@ -174,17 +173,14 @@ const ResultScreen: FC = () => {
       const res = await saveMapScan({
         uid,
         summary: Plantsummary,
-        location: scanLocation, // ✅ correct
+        location: scanLocation,
         caption: caption.trim(),
-        userSnapshot: {
-          username: auth.currentUser?.displayName ?? "Unknown",
-          photoURL: auth.currentUser?.photoURL ?? "",
-        },
+        barangay: barangay.trim(),
+        purok: purok.trim(),
       });
 
       setPosting(false);
-      setIsPostModalOpen(false);
-      setCaption("");
+      closePostModal();
 
       if (res === "ALREADY_POSTED") {
         setHasPosted(true);
@@ -213,7 +209,6 @@ const ResultScreen: FC = () => {
     }
   };
 
-  // ✅ Styled + centered empty state
   if (!Plantsummary) {
     return (
       <View style={styles.container}>
@@ -241,20 +236,16 @@ const ResultScreen: FC = () => {
   return (
     <View style={styles.container}>
       <ScrollView contentContainerStyle={styles.scrollContent}>
-        {/* NAV */}
         <View style={styles.topRightBtns}>
-          {/* Close */}
           <TouchableOpacity style={styles.iconBtn} onPress={goHomeAndReset}>
             <Ionicons name="close" size={25} color="white" />
           </TouchableOpacity>
         </View>
 
-        {/* CLOUDINARY URLS */}
         <View style={{ width: "100%" }}>
           <ResultImageCarousel images={images} />
         </View>
 
-        {/* Details about the Plant */}
         <View>
           <AppheaderText style={{ textAlign: "center", fontSize: s(35) }}>
             {PlantDescription?.name}
@@ -477,7 +468,7 @@ const ResultScreen: FC = () => {
         </View>
       </ScrollView>
 
-      {/*  Sticky bottom bar */}
+      {/* Sticky bottom bar */}
       <View style={styles.bottomBar}>
         <TouchableOpacity style={styles.cameraCircle} onPress={goHomeAndReset}>
           <Ionicons name="close" size={22} color="white" />
@@ -507,68 +498,107 @@ const ResultScreen: FC = () => {
         </TouchableOpacity>
       </View>
 
-      {/* ✅ Caption Modal */}
+      {/*  Post Modal (Keyboard-safe Bottom Sheet) */}
       <Modal
         visible={isPostModalOpen}
         transparent
         animationType="fade"
         onRequestClose={closePostModal}
       >
-        <KeyboardAvoidingView
-          behavior={Platform.OS === "ios" ? "padding" : undefined}
-          style={styles.modalOverlay}
-        >
-          <View style={styles.modalCard}>
-            <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>Post to Map</Text>
-              <TouchableOpacity onPress={closePostModal} disabled={posting}>
-                <Ionicons name="close" size={22} color="#333" />
-              </TouchableOpacity>
-            </View>
+        <Pressable style={styles.sheetOverlay} onPress={Keyboard.dismiss}>
+          <KeyboardAvoidingView
+            behavior={Platform.OS === "ios" ? "padding" : "height"}
+            style={styles.sheetOverlay}
+          >
+            {/* tap outside closes */}
+            <Pressable style={{ flex: 1 }} onPress={closePostModal} />
 
-            <View style={{ width: "100%", marginBottom: s(10) }}>
-              <ImageMapCarousel images={images} />
-            </View>
+            {/* bottom sheet */}
+            <View style={styles.sheetCard}>
+              <View style={styles.modalHeader}>
+                <Text style={styles.modalTitle}>Post to Map</Text>
+                <TouchableOpacity onPress={closePostModal} disabled={posting}>
+                  <Ionicons name="close" size={22} color="#333" />
+                </TouchableOpacity>
+              </View>
 
-            <Text style={styles.captionLabel}>Caption</Text>
-            <TextInput
-              value={caption}
-              onChangeText={setCaption}
-              placeholder="Write something about this scan..."
-              style={styles.captionInput}
-              multiline
-              maxLength={180}
-              editable={!posting}
-            />
-
-            <View style={styles.modalRow}>
-              <TouchableOpacity
-                style={styles.modalGhost}
-                onPress={closePostModal}
-                disabled={posting}
+              {/*  scroll inside so keyboard won’t hide fields */}
+              <ScrollView
+                showsVerticalScrollIndicator={false}
+                keyboardShouldPersistTaps="handled"
+                contentContainerStyle={{ paddingBottom: s(10) }}
               >
-                <Text style={styles.modalGhostText}>Cancel</Text>
-              </TouchableOpacity>
+                <View style={{ width: "100%", marginBottom: s(10) }}>
+                  <ImageMapCarousel images={images} />
+                </View>
 
-              <TouchableOpacity
-                style={[
-                  styles.modalPrimary,
-                  (posting || hasPosted) && { opacity: 0.75 },
-                ]}
-                onPress={handleConfirmPost}
-                disabled={posting || hasPosted}
-              >
-                {posting ? (
-                  <ActivityIndicator color="white" />
-                ) : (
-                  <Text style={styles.modalPrimaryText}>
-                    {hasPosted ? "Posted" : "Post"}
-                  </Text>
-                )}
-              </TouchableOpacity>
+                <Text style={styles.helperText}>
+                  Providing the barangay and purok helps experts accurately
+                  locate the plant or tree and improves map records.
+                </Text>
+                <Text style={styles.captionLabel}>Barangay (optional)</Text>
+                <TextInput
+                  value={barangay}
+                  onChangeText={setBarangay}
+                  placeholder="e.g., Barangay 06"
+                  style={styles.smallInput}
+                  editable={!posting}
+                />
+
+                <Text style={styles.captionLabel}>
+                  Purok / Sitio (optional)
+                </Text>
+                <TextInput
+                  value={purok}
+                  onChangeText={setPurok}
+                  placeholder="e.g., Purok 3"
+                  style={styles.smallInput}
+                  editable={!posting}
+                />
+
+                <Text style={styles.captionLabel}>Caption (optional)</Text>
+
+                <TextInput
+                  value={caption}
+                  onChangeText={setCaption}
+                  placeholder="Write something about this scan..."
+                  style={styles.captionInput}
+                  multiline
+                  maxLength={180}
+                  editable={!posting}
+                  textAlignVertical="top"
+                />
+              </ScrollView>
+
+              <View style={styles.modalRow}>
+                <TouchableOpacity
+                  style={styles.modalGhost}
+                  onPress={closePostModal}
+                  disabled={posting}
+                >
+                  <Text style={styles.modalGhostText}>Cancel</Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={[
+                    styles.modalPrimary,
+                    (posting || hasPosted) && { opacity: 0.75 },
+                  ]}
+                  onPress={handleConfirmPost}
+                  disabled={posting || hasPosted}
+                >
+                  {posting ? (
+                    <ActivityIndicator color="white" />
+                  ) : (
+                    <Text style={styles.modalPrimaryText}>
+                      {hasPosted ? "Posted" : "Post"}
+                    </Text>
+                  )}
+                </TouchableOpacity>
+              </View>
             </View>
-          </View>
-        </KeyboardAvoidingView>
+          </KeyboardAvoidingView>
+        </Pressable>
       </Modal>
     </View>
   );
@@ -578,7 +608,6 @@ export default ResultScreen;
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: AppColors.BG },
-
   scrollContent: { paddingBottom: 140 },
 
   topRightBtns: {
@@ -621,10 +650,6 @@ const styles = StyleSheet.create({
     backgroundColor: "#111",
     justifyContent: "center",
     alignItems: "center",
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 3 },
-    shadowOpacity: 0.25,
-    shadowRadius: 4,
     elevation: 6,
   },
 
@@ -637,15 +662,9 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     alignItems: "center",
     gap: 8,
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.2,
-    shadowRadius: 3,
     elevation: 3,
   },
-  postBtnDisabled: {
-    opacity: 0.6,
-  },
+  postBtnDisabled: { opacity: 0.6 },
   postBtnText: {
     color: "white",
     fontFamily: "Poppins-Bold",
@@ -669,14 +688,23 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
     marginBottom: s(8),
   },
-  modalTitle: {
-    fontFamily: "Poppins-Bold",
-    fontSize: s(16),
-  },
+  modalTitle: { fontFamily: "Poppins-Bold", fontSize: s(16) },
+
   captionLabel: {
     fontFamily: "Poppins-Bold",
     marginBottom: s(6),
   },
+
+  smallInput: {
+    height: vs(44),
+    borderWidth: 1,
+    borderColor: "#e5e5e5",
+    borderRadius: 12,
+    paddingHorizontal: s(10),
+    backgroundColor: "#fafafa",
+    marginBottom: s(10),
+  },
+
   captionInput: {
     minHeight: vs(90),
     borderWidth: 1,
@@ -686,6 +714,7 @@ const styles = StyleSheet.create({
     textAlignVertical: "top",
     backgroundColor: "#fafafa",
   },
+
   modalRow: {
     flexDirection: "row",
     justifyContent: "flex-end",
@@ -698,10 +727,7 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     backgroundColor: "#f2f2f2",
   },
-  modalGhostText: {
-    fontFamily: "Poppins-Bold",
-    color: "#333",
-  },
+  modalGhostText: { fontFamily: "Poppins-Bold", color: "#333" },
   modalPrimary: {
     paddingVertical: vs(10),
     paddingHorizontal: s(14),
@@ -711,12 +737,8 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  modalPrimaryText: {
-    color: "white",
-    fontFamily: "Poppins-Bold",
-  },
+  modalPrimaryText: { color: "white", fontFamily: "Poppins-Bold" },
 
-  // ✅ centered + styled empty state
   emptyState: {
     flex: 1,
     padding: s(18),
@@ -749,12 +771,8 @@ const styles = StyleSheet.create({
     borderRadius: 999,
     marginTop: s(6),
   },
-  emptyPrimaryText: {
-    color: "white",
-    fontFamily: "Poppins-Bold",
-  },
+  emptyPrimaryText: { color: "white", fontFamily: "Poppins-Bold" },
 
-  // small centered “no data” boxes inside sections
   inlineEmptyBox: {
     width: "100%",
     paddingVertical: vs(14),
@@ -770,5 +788,24 @@ const styles = StyleSheet.create({
     fontFamily: "Poppins-Regular",
     color: "#666",
     textAlign: "center",
+  },
+  sheetOverlay: {
+    flex: 1,
+    backgroundColor: "rgba(0,0,0,0.35)",
+    justifyContent: "flex-end",
+  },
+
+  sheetCard: {
+    backgroundColor: "white",
+    borderTopLeftRadius: 18,
+    borderTopRightRadius: 18,
+    padding: s(14),
+    maxHeight: "85%",
+  },
+
+  helperText: {
+    textAlign: "center",
+    fontFamily: "Poppins-Medium",
+    color: AppColors.button,
   },
 });

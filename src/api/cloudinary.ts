@@ -20,8 +20,6 @@ export async function uploadToCloudinary(imageUri: string): Promise<string> {
 
     formData.append("upload_preset", uploadPreset);
 
-    console.log("Sending to Cloudinary...", uploadUrl);
-
     const res = await fetch(uploadUrl, {
       method: "POST",
       body: formData,

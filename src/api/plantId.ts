@@ -18,8 +18,6 @@ export async function identifyPlantId(params: {
       DETAILS,
     )}&language=${encodeURIComponent(LANGUAGE)}`;
 
-    console.log("POST URL:", url);
-
     const res = await axios.post(
       url,
       {

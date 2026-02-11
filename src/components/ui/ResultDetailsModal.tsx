@@ -51,6 +51,8 @@ const ResultDetailsModal: FC<Props> = ({ visible, onClose, scan }) => {
   const [caption, setCaption] = useState("");
   const [kbHeight, setKbHeight] = useState(0);
   const [kbVisible, setKbVisible] = useState(false);
+  const [barangay, setBarangay] = useState("");
+  const [purok, setPurok] = useState("");
 
   useEffect(() => {
     const show = Keyboard.addListener("keyboardDidShow", (e) => {
@@ -76,10 +78,12 @@ const ResultDetailsModal: FC<Props> = ({ visible, onClose, scan }) => {
       setPosting(false);
       setCheckingPosted(false);
       setHasPosted(false);
+      setBarangay("");
+      setPurok("");
     }
   }, [visible]);
 
-  // ✅ Check Firestore if user already posted THIS scan
+  // Check Firestore if user already posted THIS scan
   useEffect(() => {
     let alive = true;
 
@@ -180,6 +184,8 @@ const ResultDetailsModal: FC<Props> = ({ visible, onClose, scan }) => {
         summary: scan,
         location: scanLocation,
         caption: caption.trim(),
+        barangay: barangay.trim(),
+        purok: purok.trim(),
       });
 
       setPosting(false);
@@ -369,7 +375,7 @@ const ResultDetailsModal: FC<Props> = ({ visible, onClose, scan }) => {
             </TouchableOpacity>
           </View>
 
-          {/* ✅ Caption Modal (TRUE keyboard-safe bottom sheet) */}
+          {/* Caption Modal (TRUE keyboard-safe bottom sheet) */}
           <Modal
             visible={isPostModalOpen}
             transparent
@@ -399,8 +405,31 @@ const ResultDetailsModal: FC<Props> = ({ visible, onClose, scan }) => {
                   <View style={{ width: "100%", marginBottom: s(10) }}>
                     <ImageMapCarousel images={images} />
                   </View>
+                  <Text style={styles.helperText}>
+                    Providing the barangay and purok helps experts accurately
+                    locate the plant or tree and improves map records.
+                  </Text>
+                  <Text style={styles.captionLabel}>Barangay (optional)</Text>
+                  <TextInput
+                    value={barangay}
+                    onChangeText={setBarangay}
+                    placeholder="e.g., Barangay 06"
+                    style={styles.smallInput}
+                    editable={!posting}
+                  />
 
-                  <Text style={styles.captionLabel}>Caption</Text>
+                  <Text style={styles.captionLabel}>
+                    Purok / Sitio (optional)
+                  </Text>
+                  <TextInput
+                    value={purok}
+                    onChangeText={setPurok}
+                    placeholder="e.g., Purok 3"
+                    style={styles.smallInput}
+                    editable={!posting}
+                  />
+
+                  <Text style={styles.captionLabel}>Caption (optional)</Text>
 
                   {/* ✅ max ~10 lines height + scroll inside */}
                   <ScrollView
@@ -464,7 +493,7 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: "rgba(0,0,0,0.35)",
     justifyContent: "center",
-    padding: s(14),
+    padding: s(5),
   },
   card: {
     backgroundColor: AppColors.BG,
@@ -680,5 +709,19 @@ const styles = StyleSheet.create({
     backgroundColor: "#fafafa",
     textAlignVertical: "top",
     lineHeight: 18,
+  },
+  smallInput: {
+    height: vs(44),
+    borderWidth: 1,
+    borderColor: "#e5e5e5",
+    borderRadius: 12,
+    paddingHorizontal: s(10),
+    backgroundColor: "#fafafa",
+    marginBottom: s(10),
+  },
+  helperText: {
+    textAlign: "center",
+    fontFamily: "Poppins-Medium",
+    color: AppColors.button,
   },
 });

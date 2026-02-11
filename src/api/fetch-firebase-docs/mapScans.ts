@@ -17,6 +17,7 @@ import {
   deleteDoc,
 } from "firebase/firestore";
 import type { PlantScanSummary } from "../../utils/plantIdSummary";
+import { getReadableLocation } from "../../utils/getReadableLocation";
 
 /** ✅ Comment inside the post doc */
 export type MapScanComment = {
@@ -30,20 +31,29 @@ export type UserRole = "regular" | "expert";
 export type MapScanUserSnapshot = {
   username: string;
   photoURL: string;
-  role: UserRole; // ✅ strict type
+  role: UserRole;
+};
+
+export type ExpertSnapshot = {
+  uid: string; // ✅ required for toggling
+  displayName: string;
+  photoURL: string;
+  role: UserRole; // should be "expert"
+  email: string;
 };
 
 export type MapScanDoc = {
   id: string;
   uid: string;
-
-  /** ✅ Unique key so we can check if this scan was already posted by this user */
   uniquePostKey: string;
 
   caption: string;
   createdAt?: any;
 
   location: { latitude: number; longitude: number };
+  readableLocation?: string | null;
+  barangay?: string | null;
+  purok?: string | null;
 
   plant: {
     scientificName: string;
@@ -52,18 +62,20 @@ export type MapScanDoc = {
     imageUrls: string[];
   };
 
-  likes: string[]; // uid array
-  expertValidatedBy: string[]; // expert uid array
+  likes: string[];
+
+  // ✅ arrays store expert snapshots
+  expertValidatedBy: ExpertSnapshot[];
+  invalidatedByExpert: ExpertSnapshot[];
 
   comments: MapScanComment[];
   commentsCount: number;
 
   userSnapshot?: MapScanUserSnapshot;
-
   rawSummary?: PlantScanSummary;
 };
 
-/** ✅ Helper: Create stable per-user key for "this scan result" */
+/** Helper: stable per-user key for "this scan result" */
 export function buildUniquePostKey(params: {
   uid: string;
   summary: PlantScanSummary;
@@ -74,9 +86,44 @@ export function buildUniquePostKey(params: {
   return `${params.uid}__${scientificName}__${firstImg}`;
 }
 
+function upsertSnapshot(arr: ExpertSnapshot[], snap: ExpertSnapshot) {
+  const exists = arr.some((x) => x.uid === snap.uid);
+  return exists ? arr : [...arr, snap];
+}
+
+function removeSnapshot(arr: ExpertSnapshot[], uid: string) {
+  return arr.filter((x) => x.uid !== uid);
+}
+
+async function getExpertSnapshot(uid: string): Promise<ExpertSnapshot> {
+  const userRef = doc(db, "users", uid);
+  const snap = await getDoc(userRef);
+
+  if (!snap.exists()) {
+    return {
+      uid,
+      displayName: "Unknown Expert",
+      photoURL: "",
+      role: "expert",
+      email: "",
+    };
+  }
+
+  const data = snap.data() as any;
+
+  return {
+    uid,
+    displayName: data.displayName ?? data.username ?? "Unknown Expert",
+    photoURL: data.photoURL ?? "",
+    role: (data.role ?? (data.isExpert ? "expert" : "regular")) as UserRole,
+    email: data.email ?? "",
+  };
+}
+
 async function getUserSnapshot(uid: string): Promise<MapScanUserSnapshot> {
   const userRef = doc(db, "users", uid);
   const snap = await getDoc(userRef);
+
   if (!snap.exists()) {
     return { username: "Unknown", photoURL: "", role: "regular" };
   }
@@ -86,7 +133,7 @@ async function getUserSnapshot(uid: string): Promise<MapScanUserSnapshot> {
   return {
     username: data.displayName ?? data.username ?? "Unknown",
     photoURL: data.photoURL ?? "",
-    role: data.role ?? (data.isExpert ? "expert" : "regular"),
+    role: (data.role ?? (data.isExpert ? "expert" : "regular")) as UserRole,
   };
 }
 
@@ -95,6 +142,8 @@ export async function saveMapScan(params: {
   summary: PlantScanSummary;
   location: { latitude: number; longitude: number };
   caption: string;
+  barangay?: string;
+  purok?: string;
 }) {
   const ref = collection(db, "map_scans");
   const top = params.summary.topSuggestion;
@@ -107,15 +156,37 @@ export async function saveMapScan(params: {
   const exists = await hasUserPostedScan({ uid: params.uid, uniquePostKey });
   if (exists) return "ALREADY_POSTED";
 
-  const userSnapshot = await getUserSnapshot(params.uid); // ✅ always includes role
+  const userSnapshot = await getUserSnapshot(params.uid);
+
+  // ✅ readable location
+  let readableLocation: string | null = null;
+  try {
+    const readable = await getReadableLocation(
+      params.location.latitude,
+      params.location.longitude,
+    );
+    readableLocation = readable?.fullAddress ?? null;
+  } catch (e) {
+    console.log("Failed to get readable location:", e);
+  }
+
+  // ✅ Expert posts are "already verified" by default:
+  // We store the expert’s snapshot in expertValidatedBy immediately.
+  const expertValidatedBy: ExpertSnapshot[] = [];
+  if (userSnapshot.role === "expert") {
+    const expertSnap = await getExpertSnapshot(params.uid);
+    expertValidatedBy.push(expertSnap);
+  }
 
   const docRef = await addDoc(ref, {
     uid: params.uid,
     uniquePostKey,
     caption: params.caption,
     createdAt: serverTimestamp(),
-
     location: params.location,
+    readableLocation,
+    barangay: params.barangay?.trim() ? params.barangay.trim() : null,
+    purok: params.purok?.trim() ? params.purok.trim() : null,
 
     plant: {
       scientificName: top?.name ?? "Unknown",
@@ -125,22 +196,23 @@ export async function saveMapScan(params: {
     },
 
     likes: [],
-    expertValidatedBy: [],
+    expertValidatedBy, // ✅ auto-verified if expert posted
+    invalidatedByExpert: [], // ✅ empty by default
     comments: [],
     commentsCount: 0,
 
-    userSnapshot, // ✅ always has username/photoURL/role
+    userSnapshot,
     rawSummary: params.summary,
   });
 
   return docRef.id;
 }
 
-/** ✅ Check if user already posted this scan (fast query) */
+/** Check if user already posted this scan (fast query) */
 export async function hasUserPostedScan(params: {
   uid: string;
   uniquePostKey: string;
-}): Promise<boolean> {
+}) {
   const ref = collection(db, "map_scans");
 
   const q = query(
@@ -154,7 +226,7 @@ export async function hasUserPostedScan(params: {
   return !snapshot.empty;
 }
 
-/** ✅ Fetch latest posts */
+/** Fetch latest posts */
 export async function fetchMapScans(): Promise<MapScanDoc[]> {
   const ref = collection(db, "map_scans");
   const q = query(ref, orderBy("createdAt", "desc"), limit(200));
@@ -166,7 +238,7 @@ export async function fetchMapScans(): Promise<MapScanDoc[]> {
   }));
 }
 
-/** ✅ Add comment to a post (array) */
+/** Add comment to a post */
 export async function addCommentToMapScan(params: {
   postId: string;
   uid: string;
@@ -187,7 +259,7 @@ export async function addCommentToMapScan(params: {
   });
 }
 
-/** ✅ Toggle like */
+/** Toggle like */
 export async function toggleLikeMapScan(params: {
   postId: string;
   uid: string;
@@ -205,7 +277,7 @@ export async function toggleLikeMapScan(params: {
   });
 }
 
-/** ✅ Toggle expert validation (UI should only show this to experts) */
+/** ✅ Toggle expert validate (adds/removes ExpertSnapshot) */
 export async function toggleExpertValidate(params: {
   postId: string;
   expertUid: string;
@@ -215,13 +287,57 @@ export async function toggleExpertValidate(params: {
   if (!snap.exists()) return;
 
   const data = snap.data() as any;
-  const validated: string[] = data.expertValidatedBy ?? [];
-  const alreadyValidated = validated.includes(params.expertUid);
+
+  const validated: ExpertSnapshot[] = data.expertValidatedBy ?? [];
+  const invalidated: ExpertSnapshot[] = data.invalidatedByExpert ?? [];
+
+  const expertSnap = await getExpertSnapshot(params.expertUid);
+
+  const alreadyValidated = validated.some((x) => x.uid === params.expertUid);
+
+  const nextValidated = alreadyValidated
+    ? removeSnapshot(validated, params.expertUid)
+    : upsertSnapshot(validated, expertSnap);
+
+  // ✅ if validating, remove this expert from invalidated list
+  const nextInvalidated = removeSnapshot(invalidated, params.expertUid);
 
   await updateDoc(ref, {
-    expertValidatedBy: alreadyValidated
-      ? arrayRemove(params.expertUid)
-      : arrayUnion(params.expertUid),
+    expertValidatedBy: nextValidated,
+    invalidatedByExpert: nextInvalidated,
+  });
+}
+
+/** ✅ Toggle expert invalidate (adds/removes ExpertSnapshot) */
+export async function toggleExpertInvalidate(params: {
+  postId: string;
+  expertUid: string;
+}) {
+  const ref = doc(db, "map_scans", params.postId);
+  const snap = await getDoc(ref);
+  if (!snap.exists()) return;
+
+  const data = snap.data() as any;
+
+  const invalidated: ExpertSnapshot[] = data.invalidatedByExpert ?? [];
+  const validated: ExpertSnapshot[] = data.expertValidatedBy ?? [];
+
+  const expertSnap = await getExpertSnapshot(params.expertUid);
+
+  const alreadyInvalidated = invalidated.some(
+    (x) => x.uid === params.expertUid,
+  );
+
+  const nextInvalidated = alreadyInvalidated
+    ? removeSnapshot(invalidated, params.expertUid)
+    : upsertSnapshot(invalidated, expertSnap);
+
+  // ✅ if invalidating, remove this expert from validated list
+  const nextValidated = removeSnapshot(validated, params.expertUid);
+
+  await updateDoc(ref, {
+    invalidatedByExpert: nextInvalidated,
+    expertValidatedBy: nextValidated,
   });
 }
 
