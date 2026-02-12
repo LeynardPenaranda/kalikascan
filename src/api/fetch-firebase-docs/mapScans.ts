@@ -85,6 +85,13 @@ export type CommentUserSnapshot = {
   role?: string;
   photoURL?: string;
 };
+export type MapScanReplyDoc = {
+  id: string;
+  uid: string;
+  text: string;
+  createdAt?: any;
+  user?: CommentUserSnapshot;
+};
 
 export type MapScanCommentDoc = {
   id: string;
@@ -92,6 +99,7 @@ export type MapScanCommentDoc = {
   text: string;
   createdAt?: any; // Firestore Timestamp
   user?: CommentUserSnapshot;
+  repliesCount?: number;
 };
 
 /** Helper: stable per-user key for "this scan result" */
@@ -305,12 +313,130 @@ export async function deleteCommentFromMapScan(params: {
 }) {
   if (!params.postId || !params.commentId) return;
 
-  // delete comment doc
+  // 1) read replies first (so we know how many)
+  const repliesCol = collection(
+    db,
+    "map_scans",
+    params.postId,
+    "comments",
+    params.commentId,
+    "replies",
+  );
+
+  const repliesSnap = await getDocs(repliesCol);
+  const repliesCount = repliesSnap.size;
+
+  // 2) delete all replies docs
+  await Promise.all(
+    repliesSnap.docs.map((d) =>
+      deleteDoc(
+        doc(
+          db,
+          "map_scans",
+          params.postId,
+          "comments",
+          params.commentId,
+          "replies",
+          d.id,
+        ),
+      ),
+    ),
+  );
+
+  // 3) delete the comment doc
   await deleteDoc(
     doc(db, "map_scans", params.postId, "comments", params.commentId),
   );
 
-  // decrement count (optional but recommended)
+  // 4) decrement post commentsCount by (1 comment + repliesCount)
+  await updateDoc(doc(db, "map_scans", params.postId), {
+    commentsCount: increment(-(1 + repliesCount)),
+  });
+}
+
+// Add reply comment
+export async function addReplyToComment(params: {
+  postId: string;
+  commentId: string;
+  uid: string;
+  text: string;
+  user: CommentUserSnapshot;
+}) {
+  const trimmed = params.text.trim();
+  if (!trimmed) return;
+
+  if (!params.postId) throw new Error("Missing postId");
+  if (!params.commentId) throw new Error("Missing commentId");
+  if (!params.uid) throw new Error("Missing uid");
+
+  const DEFAULT_AVATAR =
+    "https://res.cloudinary.com/dn2iechhl/image/upload/v1770614019/dnvu5qi7voondxp2zpmg.png";
+
+  const safeUser: CommentUserSnapshot = {
+    uid: params.user.uid ?? params.uid,
+    displayName: params.user.displayName ?? "Unknown",
+    email: params.user.email ?? "N/A",
+    role: (params.user.role as any) ?? "regular",
+    photoURL: params.user.photoURL ?? DEFAULT_AVATAR,
+  };
+
+  // 1) add reply doc
+  await addDoc(
+    collection(
+      db,
+      "map_scans",
+      params.postId,
+      "comments",
+      params.commentId,
+      "replies",
+    ),
+    {
+      uid: params.uid,
+      text: trimmed,
+      user: safeUser,
+      createdAt: serverTimestamp(),
+    },
+  );
+
+  // 2) increment repliesCount on comment doc
+  await updateDoc(
+    doc(db, "map_scans", params.postId, "comments", params.commentId),
+    { repliesCount: increment(1) },
+  );
+
+  // ✅ 3) also count replies into post commentsCount
+  await updateDoc(doc(db, "map_scans", params.postId), {
+    commentsCount: increment(1),
+  });
+}
+
+// Delete reply (optional, only if you need it)
+export async function deleteReplyFromComment(params: {
+  postId: string;
+  commentId: string;
+  replyId: string;
+}) {
+  if (!params.postId || !params.commentId || !params.replyId) return;
+
+  await deleteDoc(
+    doc(
+      db,
+      "map_scans",
+      params.postId,
+      "comments",
+      params.commentId,
+      "replies",
+      params.replyId,
+    ),
+  );
+
+  // 1) decrement repliesCount on comment doc
+  await updateDoc(
+    doc(db, "map_scans", params.postId, "comments", params.commentId),
+    { repliesCount: increment(-1) },
+  );
+
+  // 2) also decrement post commentsCount
   await updateDoc(doc(db, "map_scans", params.postId), {
     commentsCount: increment(-1),
   });
