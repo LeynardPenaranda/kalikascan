@@ -32,6 +32,7 @@ import {
   hasUserPostedScan,
 } from "../../api/fetch-firebase-docs/mapScans";
 import { useAlert } from "../../hooks/useAlert";
+import SimilarImagesCarousel from "./SimilarImagesCarousel";
 
 type Props = {
   visible: boolean;
@@ -44,7 +45,7 @@ const ResultDetailsModal: FC<Props> = ({ visible, onClose, scan }) => {
 
   const plant = scan?.topSuggestion;
   const images = useMemo(() => scan?.imageUrls ?? [], [scan]);
-
+  const [isWarningOpen, setIsWarningOpen] = useState(false);
   const [hasPosted, setHasPosted] = useState(false);
   const [checkingPosted, setCheckingPosted] = useState(false);
   const [posting, setPosting] = useState(false);
@@ -453,8 +454,15 @@ const ResultDetailsModal: FC<Props> = ({ visible, onClose, scan }) => {
 
             {/* Similar Images */}
             <AppText style={styles.sectionLabel}>Similar Images</AppText>
-            <ImageMapCarousel
-              images={plant?.similar_images?.map((img) => img.url) || []}
+            <SimilarImagesCarousel
+              items={
+                plant?.similar_images?.map((img) => ({
+                  url: img.url,
+                  similarity: img.similarity, //  0..1 -> shown as %
+                  citation: img.citation,
+                  license_name: img.license_name,
+                })) || []
+              }
             />
 
             {/* Common Uses */}
@@ -564,6 +572,22 @@ const ResultDetailsModal: FC<Props> = ({ visible, onClose, scan }) => {
                 <Pressable style={styles.captionCard} onPress={() => {}}>
                   <View style={styles.modalHeader}>
                     <Text style={styles.modalTitle}>Post to Map</Text>
+                    {lowConfidenceMessage && (
+                      <TouchableOpacity
+                        style={{
+                          position: "absolute",
+                          top: s(3),
+                          right: s(40),
+                        }}
+                        onPress={() => setIsWarningOpen(!isWarningOpen)}
+                      >
+                        <Ionicons
+                          name="information-circle-outline"
+                          size={20}
+                          color="#C62828"
+                        />
+                      </TouchableOpacity>
+                    )}
                     <TouchableOpacity
                       onPress={closePostModal}
                       disabled={posting}
@@ -577,8 +601,10 @@ const ResultDetailsModal: FC<Props> = ({ visible, onClose, scan }) => {
                   </View>
 
                   {/* low confidence reminder inside modal too */}
-                  {lowConfidenceMessage && (
-                    <View style={[styles.lowConfidenceBox, { marginTop: 0 }]}>
+                  {isWarningOpen && (
+                    <View
+                      style={[styles.lowConfidencePopUpBox, { marginTop: 0 }]}
+                    >
                       <Ionicons
                         name="information-circle-outline"
                         size={18}
@@ -737,7 +763,7 @@ const styles = StyleSheet.create({
     gap: 8,
   },
 
-  // ✅ NEW confidence badge
+  // NEW confidence badge
   confidenceBadge: {
     alignSelf: "center",
     flexDirection: "row",
@@ -775,7 +801,23 @@ const styles = StyleSheet.create({
   },
   waterText: { color: "#0f5132", fontFamily: "Poppins-Bold", fontSize: s(12) },
 
-  // ✅ Low confidence helper message
+  //  Low confidence helper message
+  lowConfidencePopUpBox: {
+    marginTop: s(10),
+    marginHorizontal: s(10),
+    backgroundColor: "#FFEBEE",
+    borderWidth: 1,
+    borderColor: "#FFCDD2",
+    borderRadius: 12,
+    paddingVertical: vs(10),
+    paddingHorizontal: s(10),
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: 8,
+    position: "absolute",
+    top: s(50),
+    right: s(5),
+  },
   lowConfidenceBox: {
     marginTop: s(10),
     marginHorizontal: s(10),

@@ -1,6 +1,7 @@
 import { doc, getDoc, setDoc, serverTimestamp } from "firebase/firestore";
 import { User } from "firebase/auth";
 import { db } from "../../config/firebase";
+import { DEFAULT_AVATAR } from "../../constants/defaultAvatar";
 
 export const getUserDocument = async (uid: string) => {
   const userRef = doc(db, "users", uid);
@@ -13,14 +14,12 @@ export const getUserDocument = async (uid: string) => {
   return {
     uid: data.uid ?? uid,
     email: data.email ?? null,
-    displayName: data.displayName ?? null,
-    photoURL: data.photoURL ?? null,
+    displayName: data.displayName ?? "Anonymous",
+    photoURL: data.photoURL ?? DEFAULT_AVATAR,
     createdAt: data.createdAt ?? null,
-    role: data.role ?? null, // ✅ keep role
-    // isExpert: data.isExpert ?? null (optional, but don't use for role)
+    role: data.role ?? "regular",
   };
 };
-
 export const createUserDocumentIfNotExists = async (user: User) => {
   const userRef = doc(db, "users", user.uid);
   const userSnap = await getDoc(userRef);
@@ -28,11 +27,11 @@ export const createUserDocumentIfNotExists = async (user: User) => {
   if (!userSnap.exists()) {
     await setDoc(userRef, {
       uid: user.uid,
-      email: user.email,
-      displayName: user.displayName,
-      photoURL: user.photoURL,
-      role: "regular", // ✅ DEFAULT ROLE
-      isExpert: false, // ✅ DEFAULT FLAG
+      email: user.email ?? null,
+      displayName: user.displayName ?? "Anonymous",
+      photoURL: user.photoURL ?? DEFAULT_AVATAR,
+      role: "regular",
+      isExpert: false,
       createdAt: serverTimestamp(),
     });
   }

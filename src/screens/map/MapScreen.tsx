@@ -66,7 +66,7 @@ const MapScreen: FC = () => {
   }, [selectedId, mapScans]);
 
   useEffect(() => {
-    setLoadingPosts(true); // ✅ start loader before attaching snapshot
+    setLoadingPosts(true); // start loader before attaching snapshot
 
     const ref = collection(db, "map_scans");
     const q = query(
@@ -150,7 +150,7 @@ const MapScreen: FC = () => {
     selectByIndex(indexRef.current - 1);
   }, [mapScans.length, selectByIndex]);
 
-  // ✅ show loader overlay while still fetching posts (even if map is already visible)
+  // show loader overlay while still fetching posts (even if map is already visible)
   const showPostsLoadingOverlay = loadingPosts;
 
   if (permissionDenied || servicesDisabled) {
@@ -217,7 +217,7 @@ const MapScreen: FC = () => {
         ))}
       </MapView>
 
-      {/* ✅ Loader overlay (shows while fetching Firestore posts) */}
+      {/* Loader overlay (shows while fetching Firestore posts) */}
       {showPostsLoadingOverlay && (
         <View style={styles.postsLoadingOverlay} pointerEvents="none">
           <View style={styles.postsLoadingCard}>
@@ -253,7 +253,7 @@ const MapScreen: FC = () => {
         </View>
       </View>
 
-      {/* ✅ Optional: show a small message if loaded but there are no posts */}
+      {/* Optional: show a small message if loaded but there are no posts */}
       {!loadingPosts && mapScans.length === 0 && (
         <View style={styles.emptyState}>
           <Text style={{ fontWeight: "700" }}>No posts yet</Text>
@@ -292,7 +292,7 @@ const styles = StyleSheet.create({
   navBtnDisabled: { opacity: 0.5 },
   navText: { fontWeight: "700" },
 
-  // ✅ overlay loader styles
+  // overlay loader styles
   postsLoadingOverlay: {
     position: "absolute",
     top: 0,

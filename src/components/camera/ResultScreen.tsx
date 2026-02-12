@@ -34,6 +34,7 @@ import {
   hasUserPostedScan,
 } from "../../api/fetch-firebase-docs/mapScans";
 import { useAlert } from "../../hooks/useAlert";
+import SimilarImagesCarousel from "../ui/SimilarImagesCarousel";
 
 const ResultScreen: FC = () => {
   const navigation = useNavigation<any>();
@@ -46,7 +47,7 @@ const ResultScreen: FC = () => {
 
   const { errorMsg } = useLocation();
   const scanLocation = lastScan?.location;
-
+  const [isWarningOpen, setIsWarningOpen] = useState(false);
   const [isPostModalOpen, setIsPostModalOpen] = useState(false);
   const [caption, setCaption] = useState("");
   const [posting, setPosting] = useState(false);
@@ -540,9 +541,14 @@ const ResultScreen: FC = () => {
               Similar Images
             </AppText>
 
-            <ImageMapCarousel
-              images={
-                PlantDescription?.similar_images?.map((img) => img.url) || []
+            <SimilarImagesCarousel
+              items={
+                PlantDescription?.similar_images?.map((img) => ({
+                  url: img.url,
+                  similarity: img.similarity, // this becomes %
+                  citation: img.citation,
+                  license_name: img.license_name,
+                })) || []
               }
             />
           </View>
@@ -719,6 +725,22 @@ const ResultScreen: FC = () => {
             <Pressable style={styles.captionCard} onPress={() => {}}>
               <View style={styles.modalHeader}>
                 <Text style={styles.modalTitle}>Post to Map</Text>
+                {lowConfidenceMessage && (
+                  <TouchableOpacity
+                    style={{
+                      position: "absolute",
+                      top: s(3),
+                      right: s(40),
+                    }}
+                    onPress={() => setIsWarningOpen(!isWarningOpen)}
+                  >
+                    <Ionicons
+                      name="information-circle-outline"
+                      size={20}
+                      color="#C62828"
+                    />
+                  </TouchableOpacity>
+                )}
                 <TouchableOpacity onPress={closePostModal} disabled={posting}>
                   <Ionicons name="close" size={22} color="#333" />
                 </TouchableOpacity>
@@ -728,9 +750,9 @@ const ResultScreen: FC = () => {
                 <ImageMapCarousel images={images} />
               </View>
 
-              {/* ✅ low confidence reminder inside modal too */}
-              {lowConfidenceMessage && (
-                <View style={[styles.lowConfidenceBox, { marginTop: 0 }]}>
+              {/* low confidence reminder inside modal too */}
+              {isWarningOpen && (
+                <View style={[styles.lowConfidencePopUpBox, { marginTop: 0 }]}>
                   <Ionicons
                     name="information-circle-outline"
                     size={18}
@@ -910,7 +932,23 @@ const styles = StyleSheet.create({
   },
   waterText: { color: "#0f5132", fontFamily: "Poppins-Bold", fontSize: s(12) },
 
-  // ✅ Low confidence helper message
+  //  Low confidence helper message
+  lowConfidencePopUpBox: {
+    marginTop: s(10),
+    marginHorizontal: s(10),
+    backgroundColor: "#FFEBEE",
+    borderWidth: 1,
+    borderColor: "#FFCDD2",
+    borderRadius: 12,
+    paddingVertical: vs(10),
+    paddingHorizontal: s(10),
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: 8,
+    position: "absolute",
+    top: s(50),
+    right: s(5),
+  },
   lowConfidenceBox: {
     marginTop: s(10),
     marginHorizontal: s(10),

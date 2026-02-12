@@ -21,7 +21,7 @@ import ResultDetailsModal from "../../components/ui/ResultDetailsModal";
 import {
   fetchPlantScans,
   PlantScanDoc,
-  deletePlantScan, // ✅ NEW
+  deletePlantScan,
 } from "../../api/fetch-firebase-docs/plantScans";
 
 import {
@@ -32,6 +32,7 @@ import {
 
 import { useAlert } from "../../hooks/useAlert";
 import ConfirmDeleteModal from "../../components/ui/ConfirmDeleteModal";
+import { AppColors } from "../../styles/colors";
 
 type GardenScan = PlantScanDoc & {
   _postKey: string;
@@ -130,14 +131,14 @@ const MyGardenScreen: FC = () => {
     );
   }, [scans, activeTab]);
 
-  // ✅ Open modal for delete (map post)
+  // Open modal for delete (map post)
   const confirmDeleteMapPost = (scan: GardenScan) => {
     setScanToDelete(scan);
     setDeleteMode("MAP_POST");
     setDeleteModalOpen(true);
   };
 
-  // ✅ Open modal for delete (plant scan)
+  // Open modal for delete (plant scan)
   const confirmDeletePlantScan = (scan: GardenScan) => {
     setScanToDelete(scan);
     setDeleteMode("PLANT_SCAN");
@@ -178,7 +179,7 @@ const MyGardenScreen: FC = () => {
           description: "Removed from the map successfully.",
         });
       } else {
-        // ✅ Delete from plant_scans
+        //  Delete from plant_scans
         await deletePlantScan({ uid, scanId: scanToDelete.id });
 
         // remove from list entirely
@@ -316,7 +317,7 @@ const MyGardenScreen: FC = () => {
                   onPress={() => openDetails(scan)}
                   style={styles.cardContainer}
                 >
-                  {/* ✅ Delete icon for POSTED (map post) */}
+                  {/* Delete icon for POSTED (map post) */}
                   {scan._posted && activeTab === "posted" && (
                     <TouchableOpacity
                       style={styles.deleteBtn}
@@ -332,7 +333,7 @@ const MyGardenScreen: FC = () => {
                     </TouchableOpacity>
                   )}
 
-                  {/* ✅ Delete icon for NOT POSTED (plant scan doc) */}
+                  {/* Delete icon for NOT POSTED (plant scan doc) */}
                   {!scan._posted && activeTab === "not_posted" && (
                     <TouchableOpacity
                       style={styles.deleteBtn}
@@ -465,11 +466,14 @@ const styles = StyleSheet.create({
     padding: s(4),
   },
   tabBtn: {
-    flex: 1,
+    width: "45%",
     paddingVertical: vs(10),
     borderRadius: 999,
     alignItems: "center",
     justifyContent: "center",
+    borderWidth: 1,
+    borderColor: AppColors.button,
+    marginHorizontal: s(10),
   },
   tabBtnActive: { backgroundColor: "#2E7D32" },
   tabText: { fontFamily: "Poppins-Bold", color: "#444" },

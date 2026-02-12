@@ -30,7 +30,7 @@ export default function UserBadge({ role, size = "sm", style }: Props) {
 
         isExpert && {
           backgroundColor: "#FFFFFF",
-          borderColor: "#DDE3EA",
+          borderColor: "#C8E6C9",
           borderWidth: 1.5,
         },
 

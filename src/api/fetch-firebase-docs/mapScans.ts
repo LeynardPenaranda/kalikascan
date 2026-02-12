@@ -18,6 +18,7 @@ import {
 } from "firebase/firestore";
 import type { PlantScanSummary } from "../../utils/plantIdSummary";
 import { getReadableLocation } from "../../utils/getReadableLocation";
+import { PlantIdTopSuggestion } from "../../types/plantId";
 
 /** ✅ Comment inside the post doc */
 export type MapScanComment = {
@@ -64,7 +65,7 @@ export type MapScanDoc = {
 
   likes: string[];
 
-  // ✅ arrays store expert snapshots
+  // arrays store expert snapshots
   expertValidatedBy: ExpertSnapshot[];
   invalidatedByExpert: ExpertSnapshot[];
 
@@ -72,7 +73,25 @@ export type MapScanDoc = {
   commentsCount: number;
 
   userSnapshot?: MapScanUserSnapshot;
-  rawSummary?: PlantScanSummary;
+  rawSummary?: {
+    topSuggestion?: PlantIdTopSuggestion;
+  };
+};
+
+export type CommentUserSnapshot = {
+  uid: string;
+  displayName?: string;
+  email?: string;
+  role?: string;
+  photoURL?: string;
+};
+
+export type MapScanCommentDoc = {
+  id: string;
+  uid: string;
+  text: string;
+  createdAt?: any; // Firestore Timestamp
+  user?: CommentUserSnapshot;
 };
 
 /** Helper: stable per-user key for "this scan result" */
@@ -158,7 +177,7 @@ export async function saveMapScan(params: {
 
   const userSnapshot = await getUserSnapshot(params.uid);
 
-  // ✅ readable location
+  //  readable location
   let readableLocation: string | null = null;
   try {
     const readable = await getReadableLocation(
@@ -170,7 +189,7 @@ export async function saveMapScan(params: {
     console.log("Failed to get readable location:", e);
   }
 
-  // ✅ Expert posts are "already verified" by default:
+  //  Expert posts are "already verified" by default:
   // We store the expert’s snapshot in expertValidatedBy immediately.
   const expertValidatedBy: ExpertSnapshot[] = [];
   if (userSnapshot.role === "expert") {
@@ -196,8 +215,8 @@ export async function saveMapScan(params: {
     },
 
     likes: [],
-    expertValidatedBy, // ✅ auto-verified if expert posted
-    invalidatedByExpert: [], // ✅ empty by default
+    expertValidatedBy, // auto-verified if expert posted
+    invalidatedByExpert: [], //  empty by default
     comments: [],
     commentsCount: 0,
 
@@ -243,19 +262,57 @@ export async function addCommentToMapScan(params: {
   postId: string;
   uid: string;
   text: string;
+  user: CommentUserSnapshot;
 }) {
   const trimmed = params.text.trim();
   if (!trimmed) return;
 
-  const ref = doc(db, "map_scans", params.postId);
+  if (!params.postId) throw new Error("Missing postId");
+  if (!params.uid) throw new Error("Missing uid");
 
-  await updateDoc(ref, {
-    comments: arrayUnion({
-      uid: params.uid,
-      text: trimmed,
-      createdAt: serverTimestamp(),
-    }),
+  const DEFAULT_AVATAR =
+    "https://res.cloudinary.com/dn2iechhl/image/upload/v1770614019/dnvu5qi7voondxp2zpmg.png";
+
+  // Firestore-safe snapshot: never store undefined
+  const safeUser: CommentUserSnapshot = {
+    uid: params.user.uid ?? params.uid,
+    displayName: params.user.displayName ?? "Unknown",
+    email: params.user.email ?? "N/A",
+    role: (params.user.role as any) ?? "regular",
+
+    // IMPORTANT: always a string (no undefined)
+    photoURL: params.user.photoURL ?? DEFAULT_AVATAR,
+  };
+
+  // 1) add comment to subcollection
+  await addDoc(collection(db, "map_scans", params.postId, "comments"), {
+    uid: params.uid,
+    text: trimmed,
+    user: safeUser,
+    createdAt: serverTimestamp(), // ✅ allowed in addDoc
+  });
+
+  // 2) increment count in parent doc
+  await updateDoc(doc(db, "map_scans", params.postId), {
     commentsCount: increment(1),
+  });
+}
+
+// Delete Comment
+export async function deleteCommentFromMapScan(params: {
+  postId: string;
+  commentId: string;
+}) {
+  if (!params.postId || !params.commentId) return;
+
+  // delete comment doc
+  await deleteDoc(
+    doc(db, "map_scans", params.postId, "comments", params.commentId),
+  );
+
+  // decrement count (optional but recommended)
+  await updateDoc(doc(db, "map_scans", params.postId), {
+    commentsCount: increment(-1),
   });
 }
 
@@ -277,7 +334,7 @@ export async function toggleLikeMapScan(params: {
   });
 }
 
-/** ✅ Toggle expert validate (adds/removes ExpertSnapshot) */
+/**  Toggle expert validate (adds/removes ExpertSnapshot) */
 export async function toggleExpertValidate(params: {
   postId: string;
   expertUid: string;
@@ -299,7 +356,7 @@ export async function toggleExpertValidate(params: {
     ? removeSnapshot(validated, params.expertUid)
     : upsertSnapshot(validated, expertSnap);
 
-  // ✅ if validating, remove this expert from invalidated list
+  //  if validating, remove this expert from invalidated list
   const nextInvalidated = removeSnapshot(invalidated, params.expertUid);
 
   await updateDoc(ref, {
@@ -308,7 +365,7 @@ export async function toggleExpertValidate(params: {
   });
 }
 
-/** ✅ Toggle expert invalidate (adds/removes ExpertSnapshot) */
+/**  Toggle expert invalidate (adds/removes ExpertSnapshot) */
 export async function toggleExpertInvalidate(params: {
   postId: string;
   expertUid: string;
@@ -332,7 +389,7 @@ export async function toggleExpertInvalidate(params: {
     ? removeSnapshot(invalidated, params.expertUid)
     : upsertSnapshot(invalidated, expertSnap);
 
-  // ✅ if invalidating, remove this expert from validated list
+  // if invalidating, remove this expert from validated list
   const nextValidated = removeSnapshot(validated, params.expertUid);
 
   await updateDoc(ref, {
@@ -340,7 +397,7 @@ export async function toggleExpertInvalidate(params: {
     expertValidatedBy: nextValidated,
   });
 }
-
+// Delete Map Scan or Post in Map
 export async function deleteMapScanByUniquePostKey(params: {
   uid: string;
   uniquePostKey: string;

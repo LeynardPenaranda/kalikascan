@@ -115,6 +115,7 @@ const SynonymsSection: FC<SynonymsSectionProps> = ({
             data={synonyms}
             keyExtractor={(item) => item}
             contentContainerStyle={{ paddingBottom: 20 }}
+            showsVerticalScrollIndicator={false}
             renderItem={({ item }) => (
               <TouchableOpacity
                 activeOpacity={0.8}
