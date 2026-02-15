@@ -1,5 +1,12 @@
 // screens/home/HomeScreen.tsx
-import React, { FC, useCallback, useMemo, useRef, useState } from "react";
+import React, {
+  FC,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   StyleSheet,
   View,
@@ -15,7 +22,7 @@ import {
 } from "react-native";
 import { s, vs } from "react-native-size-matters";
 import { AppColors } from "../../styles/colors";
-import { AntDesign, FontAwesome } from "@expo/vector-icons";
+import { AntDesign, FontAwesome, Ionicons } from "@expo/vector-icons";
 import { useSelector } from "react-redux";
 import { RootState } from "../../store/store";
 import AppheaderText from "../../components/ui/AppheaderText";
@@ -25,14 +32,14 @@ import { NavigationStackParamList } from "../../types/navigation";
 
 import useLocation from "../../hooks/useLocation";
 
-// ✅ refactored utils
+// refactored utils
 import {
   getGreetingNow,
   getHeaderSubtitleNow,
   computeDiscoveredCount,
 } from "../../utils/homeHelper";
 
-//  your refactored cards (separate files)
+// your refactored cards (separate files)
 import SectionHeader from "../../components/home-cards/SectionHeader";
 import RecentPlantCard from "../../components/home-cards/RecentPlantCard";
 import FlorinCard from "../../components/home-cards/FlorinCard";
@@ -40,6 +47,7 @@ import NearbyCard from "../../components/home-cards/NearbyCard";
 import MyGardenCard from "../../components/home-cards/MyGardenCard";
 
 import ResultDetailsModal from "../../components/ui/ResultDetailsModal";
+import HealthAssessmentDetailsModal from "../../components/health-assessment-components/HealthAssessmentDetailsModal";
 
 import type { PlantScanHome } from "../../types/home";
 import {
@@ -47,33 +55,96 @@ import {
   useRecentPlantScans,
 } from "../../hooks/useRecentPlantScans";
 
+import {
+  fetchHealthAssessmentScans,
+  type HealthAssessmentDoc,
+} from "../../api/fetch-firebase-docs/healthAssessmentScans";
+
+/**
+ * normalize values that might be 0..1 OR 0..100
+ */
+function normalizeProbability(raw: any): number | null {
+  if (typeof raw !== "number" || !Number.isFinite(raw)) return null;
+  const normalized = raw > 1 ? raw / 100 : raw;
+  return Math.max(0, Math.min(1, normalized));
+}
+
+/**
+ * SAME thresholds + colors (consistent badge)
+ */
+const getConfidence = (p?: number | null) => {
+  if (typeof p !== "number") return null;
+
+  const clamped = Math.max(0, Math.min(1, p));
+  const percent = Math.round(clamped * 100);
+
+  if (clamped >= 0.85)
+    return {
+      value: clamped,
+      percent,
+      label: "High" as const,
+      color: "#2E7D32",
+      bg: "#E8F5E9",
+      border: "#C8E6C9",
+    };
+
+  if (clamped >= 0.6)
+    return {
+      value: clamped,
+      percent,
+      label: "Medium" as const,
+      color: "#F9A825",
+      bg: "#FFF8E1",
+      border: "#FFECB3",
+    };
+
+  return {
+    value: clamped,
+    percent,
+    label: "Low" as const,
+    color: "#C62828",
+    bg: "#FFEBEE",
+    border: "#FFCDD2",
+  };
+};
+
 const HomeScreen: FC = () => {
   const navigation = useNavigation<NavigationProp<NavigationStackParamList>>();
+
   const { imageUrl, displayName, uid } = useSelector(
     (state: RootState) => state.userSlice,
   );
 
   const [search, setSearch] = useState("");
 
-  //  Proper ref type for RN TextInput
+  // Proper ref type for RN TextInput
   const inputRef = useRef<TextInput>(null);
 
-  //  modal state
+  // ---------------------------
+  // PLANT DETAILS MODAL STATE
+  // ---------------------------
   const [selectedScan, setSelectedScan] = useState<PlantScanHome | null>(null);
   const [detailsOpen, setDetailsOpen] = useState(false);
 
-  // ✅ greeting + subtitle (dynamic)
+  // ---------------------------
+  // ✅ HEALTH DETAILS MODAL STATE (NEW)
+  // ---------------------------
+  const [selectedHealth, setSelectedHealth] =
+    useState<HealthAssessmentDoc | null>(null);
+  const [healthDetailsOpen, setHealthDetailsOpen] = useState(false);
+
+  // greeting + subtitle (dynamic)
   const greeting = useMemo(() => getGreetingNow(), []);
   const headerSubtitle = useMemo(() => getHeaderSubtitleNow(), []);
 
-  //  location
+  // location
   const { latitude, longitude } = useLocation();
 
-  //  recent scans
+  // recent plant scans
   const { scans: recentScans, loading: loadingScans } =
     useRecentPlantScans(uid);
 
-  //  nearby discoveries
+  // nearby discoveries
   const { items: nearbyItems, loading: loadingNearby } = useNearbyDiscoveries({
     latitude,
     longitude,
@@ -85,6 +156,35 @@ const HomeScreen: FC = () => {
     () => computeDiscoveredCount(recentScans),
     [recentScans],
   );
+
+  // ---------------------------
+  // HEALTH ASSESSMENTS
+  // ---------------------------
+  const [healthScans, setHealthScans] = useState<HealthAssessmentDoc[]>([]);
+  const [loadingHealth, setLoadingHealth] = useState(true);
+
+  const loadHealth = useCallback(async () => {
+    if (!uid) {
+      setHealthScans([]);
+      setLoadingHealth(false);
+      return;
+    }
+
+    try {
+      setLoadingHealth(true);
+      const data = await fetchHealthAssessmentScans(uid);
+      setHealthScans(data);
+    } catch (e) {
+      console.log("[Home] fetchHealthAssessmentScans failed:", e);
+      setHealthScans([]);
+    } finally {
+      setLoadingHealth(false);
+    }
+  }, [uid]);
+
+  useEffect(() => {
+    loadHealth();
+  }, [loadHealth]);
 
   // navigation
   const goProfile = useCallback(
@@ -106,7 +206,9 @@ const HomeScreen: FC = () => {
     navigation.navigate("ChatbotScreen" as any);
   }, [navigation]);
 
-  // modal open/close
+  // ---------------------------
+  // MODAL OPEN/CLOSE (PLANT)
+  // ---------------------------
   const openDetails = useCallback((scan: PlantScanHome) => {
     setSelectedScan(scan);
     setDetailsOpen(true);
@@ -117,7 +219,20 @@ const HomeScreen: FC = () => {
     setSelectedScan(null);
   }, []);
 
-  // list item
+  // ---------------------------
+  // ✅ MODAL OPEN/CLOSE (HEALTH) — LIKE MY GARDEN
+  // ---------------------------
+  const openHealthDetails = useCallback((doc: HealthAssessmentDoc) => {
+    setSelectedHealth(doc);
+    setHealthDetailsOpen(true);
+  }, []);
+
+  const closeHealthDetails = useCallback(() => {
+    setHealthDetailsOpen(false);
+    setSelectedHealth(null);
+  }, []);
+
+  // plant list item
   const renderRecent = useCallback(
     ({ item }: { item: PlantScanHome }) => (
       <RecentPlantCard
@@ -131,14 +246,13 @@ const HomeScreen: FC = () => {
 
   const firstName = displayName?.trim().split(/\s+/)[0];
 
-  //  prevent double navigation
+  // prevent double navigation
   const searchingRef = useRef(false);
 
   const triggerSearch = useCallback(() => {
     const q = search.trim();
 
     if (!q) {
-      // if empty, just focus input
       inputRef.current?.focus();
       return;
     }
@@ -152,13 +266,86 @@ const HomeScreen: FC = () => {
       initialQuery: q,
     });
 
-    //  clear text after search
     setSearch("");
 
     setTimeout(() => {
       searchingRef.current = false;
     }, 350);
   }, [navigation, search]);
+
+  // ---------------------------
+  // HEALTH CARD RENDERER
+  // ✅ FIX: OPEN MODAL INSTEAD OF NAVIGATION
+  // ---------------------------
+  const renderHealth = useCallback(
+    ({ item }: { item: HealthAssessmentDoc }) => {
+      const isHealthy = item.isHealthyBinary === true;
+
+      // accuracy source (same logic you used):
+      const accuracyProb =
+        item.isHealthyBinary === true
+          ? normalizeProbability(item.isHealthyProbability)
+          : item.isHealthyBinary === false
+            ? normalizeProbability(item.topDisease?.probability)
+            : normalizeProbability(item.isPlantProbability);
+
+      const confidence = getConfidence(accuracyProb);
+
+      const subtitle =
+        item.topDisease?.details?.local_name ||
+        item.topDisease?.name ||
+        (isHealthy ? "No major disease signals" : "Possible disease detected");
+
+      const thumb = item.imageUrls?.[0];
+
+      return (
+        <TouchableOpacity
+          activeOpacity={0.85}
+          onPress={() => openHealthDetails(item)} // ✅ OPEN MODAL
+          style={styles.hCard}
+        >
+          <View style={styles.hCardImageWrap}>
+            {thumb ? (
+              <Image source={{ uri: thumb }} style={styles.hCardImage} />
+            ) : (
+              <View
+                style={[
+                  styles.hCardImage,
+                  { alignItems: "center", justifyContent: "center" },
+                ]}
+              >
+                <Ionicons name="image-outline" size={26} color="#999" />
+              </View>
+            )}
+          </View>
+
+          <View style={styles.hCardInfo}>
+            <Text style={styles.hCardSub} numberOfLines={2}>
+              {subtitle}
+            </Text>
+
+            {confidence && (
+              <View
+                style={[
+                  styles.confBadge,
+                  {
+                    backgroundColor: confidence.bg,
+                    borderWidth: 1,
+                    borderColor: confidence.border,
+                  },
+                ]}
+              >
+                <Text style={[styles.confText, { color: confidence.color }]}>
+                  {confidence.label} • {confidence.percent}%
+                </Text>
+              </View>
+            )}
+          </View>
+        </TouchableOpacity>
+      );
+    },
+    [openHealthDetails],
+  );
 
   return (
     <View style={styles.container}>
@@ -169,7 +356,7 @@ const HomeScreen: FC = () => {
             {greeting.label}, {firstName || "there"} {greeting.emoji}
           </AppheaderText>
 
-          {/* ✅ dynamic subtitle */}
+          {/* dynamic subtitle */}
           <AppText style={{ color: "white" }}>{headerSubtitle}</AppText>
         </View>
 
@@ -188,13 +375,11 @@ const HomeScreen: FC = () => {
       </View>
 
       {/* Search input (KEEP DESIGN EXACTLY) */}
-      {/*  Wrap to ensure taps focus the input */}
       <Pressable
         style={styles.inputContainer}
         onPress={() => inputRef.current?.focus()}
       >
         <TextInput
-          //  FIX: callback ref must return void
           ref={(r) => {
             inputRef.current = r;
           }}
@@ -204,11 +389,9 @@ const HomeScreen: FC = () => {
           onChangeText={setSearch}
           returnKeyType="search"
           onSubmitEditing={triggerSearch}
-          //  FIX: blurOnSubmit deprecated -> use submitBehavior
           submitBehavior="blurAndSubmit"
         />
 
-        {/*  Icon pressable but not blocking input */}
         <View
           pointerEvents="box-none"
           style={{ position: "absolute", top: s(-10), left: s(35) }}
@@ -228,6 +411,7 @@ const HomeScreen: FC = () => {
           style={{ width: "100%", height: vs(40), paddingHorizontal: s(20) }}
         >
           <TouchableOpacity
+            onPress={() => navigation.navigate("HealthCameraScreen" as any)}
             style={{
               backgroundColor: AppColors.button,
               width: "100%",
@@ -245,6 +429,41 @@ const HomeScreen: FC = () => {
           </TouchableOpacity>
         </View>
 
+        {/* Recent Health Assessments */}
+        <SectionHeader title="Recent Health Assessments" styles={styles} />
+
+        {loadingHealth ? (
+          <View style={{ paddingVertical: vs(16), alignItems: "center" }}>
+            <ActivityIndicator size="small" color={AppColors.button} />
+            <Text
+              style={{
+                marginTop: 6,
+                color: "#666",
+                fontFamily: "Poppins-Regular",
+              }}
+            >
+              Loading health assessments...
+            </Text>
+          </View>
+        ) : (
+          <FlatList
+            horizontal
+            data={healthScans.slice(0, 10)}
+            keyExtractor={(item) => item.id}
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={{ paddingHorizontal: s(16) }}
+            renderItem={renderHealth}
+            ListEmptyComponent={
+              <View style={styles.emptyWrap}>
+                <Text style={styles.emptyText}>
+                  No health scans yet. Try Plant Health Assessment 🩺🌿
+                </Text>
+              </View>
+            }
+          />
+        )}
+
+        {/* Existing plant scans section */}
         <SectionHeader title="Last Identified" styles={styles} />
 
         {loadingScans ? (
@@ -294,10 +513,18 @@ const HomeScreen: FC = () => {
         />
       </ScrollView>
 
+      {/* PLANT MODAL */}
       <ResultDetailsModal
         visible={detailsOpen}
         onClose={closeDetails}
         scan={selectedScan as any}
+      />
+
+      {/* ✅ HEALTH MODAL (NOW WORKS LIKE MY GARDEN) */}
+      <HealthAssessmentDetailsModal
+        visible={healthDetailsOpen}
+        onClose={closeHealthDetails}
+        doc={selectedHealth}
       />
     </View>
   );
@@ -325,7 +552,6 @@ const styles = StyleSheet.create({
     paddingVertical: vs(14),
   },
 
-  // DO NOT CHANGE your input design
   inputContainer: {
     width: "100%",
     paddingHorizontal: s(20),
@@ -415,7 +641,7 @@ const styles = StyleSheet.create({
   },
   hCardSub: {
     fontFamily: "Poppins-Regular",
-    fontSize: s(12),
+    fontSize: s(15),
     color: "#6E6E6E",
   },
 
@@ -471,7 +697,7 @@ const styles = StyleSheet.create({
   },
   bold: {
     fontFamily: "Poppins-SemiBold",
-    color: "#1B1B1B",
+    color: "#1B1BB1B",
   },
 
   florinTop: {

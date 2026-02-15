@@ -1,3 +1,4 @@
+// screens/garden/MyGardenScreen.tsx
 import { FC, useCallback, useEffect, useMemo, useState } from "react";
 import {
   StyleSheet,
@@ -30,9 +31,16 @@ import {
   deleteMapScanByUniquePostKey,
 } from "../../api/fetch-firebase-docs/mapScans";
 
+import {
+  fetchHealthAssessmentScans,
+  deleteHealthAssessmentScan,
+  type HealthAssessmentDoc,
+} from "../../api/fetch-firebase-docs/healthAssessmentScans";
+
 import { useAlert } from "../../hooks/useAlert";
 import ConfirmDeleteModal from "../../components/ui/ConfirmDeleteModal";
 import { AppColors } from "../../styles/colors";
+import HealthAssessmentDetailsModal from "../../components/health-assessment-components/HealthAssessmentDetailsModal";
 
 type GardenScan = PlantScanDoc & {
   _postKey: string;
@@ -40,24 +48,20 @@ type GardenScan = PlantScanDoc & {
 };
 
 type TabKey = "not_posted" | "posted";
-type DeleteMode = "MAP_POST" | "PLANT_SCAN";
+type DeleteMode = "MAP_POST" | "PLANT_SCAN" | "HEALTH_SCAN";
+type Mode = "plants" | "health";
 
 /**
- * ✅ SAME normalization as ResultDetailsModal
- * - normalize values that might be 0..1 OR 0..100
+ * normalize values that might be 0..1 OR 0..100
  */
 function normalizeProbability(raw: any): number | null {
   if (typeof raw !== "number" || !Number.isFinite(raw)) return null;
-
-  // handle 85 -> 0.85 if stored as percent
   const normalized = raw > 1 ? raw / 100 : raw;
-
-  // clamp 0..1
   return Math.max(0, Math.min(1, normalized));
 }
 
 /**
- * ✅ SAME thresholds + colors as ResultDetailsModal
+ * SAME thresholds + colors (used for PLANT confidence)
  */
 const getConfidence = (p?: number | null) => {
   if (typeof p !== "number") return null;
@@ -95,6 +99,55 @@ const getConfidence = (p?: number | null) => {
   };
 };
 
+/**
+ * Health badge: Healthy / Needs Attention
+ */
+const getHealthBadge = (doc: HealthAssessmentDoc) => {
+  // prefer is_healthy probability if available
+  const pHealthy =
+    normalizeProbability(
+      (doc as any)?.response?.result?.is_healthy?.probability,
+    ) ?? normalizeProbability((doc as any)?.probability);
+
+  const binary =
+    typeof (doc as any)?.response?.result?.is_healthy?.binary === "boolean"
+      ? (doc as any).response.result.is_healthy.binary
+      : null;
+
+  // decide label
+  const isHealthy =
+    binary !== null
+      ? binary
+      : typeof pHealthy === "number"
+        ? pHealthy >= 0.6
+        : null;
+
+  const percent =
+    typeof pHealthy === "number" ? Math.round(pHealthy * 100) : null;
+
+  if (isHealthy === true) {
+    return {
+      label: "Healthy",
+      percent,
+      color: "#2E7D32",
+      bg: "#E8F5E9",
+      border: "#C8E6C9",
+    };
+  }
+
+  if (isHealthy === false) {
+    return {
+      label: "Needs Attention",
+      percent,
+      color: "#C62828",
+      bg: "#FFEBEE",
+      border: "#FFCDD2",
+    };
+  }
+
+  return null;
+};
+
 const MyGardenScreen: FC = () => {
   const navigation = useNavigation<NavigationProp<NavigationStackParamList>>();
   const { showAlert } = useAlert();
@@ -103,18 +156,34 @@ const MyGardenScreen: FC = () => {
     (state: RootState) => state.userSlice,
   );
 
+  // ----- PLANTS modal -----
   const [selectedScan, setSelectedScan] = useState<PlantScanDoc | null>(null);
   const [detailsOpen, setDetailsOpen] = useState(false);
 
+  // ✅ NEW: HEALTH modal
+  const [healthDetailsOpen, setHealthDetailsOpen] = useState(false);
+  const [selectedHealth, setSelectedHealth] =
+    useState<HealthAssessmentDoc | null>(null);
+
+  // ----- MODE -----
+  const [mode, setMode] = useState<Mode>("plants");
+
+  // ----- PLANTS -----
   const [scans, setScans] = useState<GardenScan[]>([]);
+  const [activeTab, setActiveTab] = useState<TabKey>("not_posted");
+
+  // ----- HEALTH -----
+  const [healthScans, setHealthScans] = useState<HealthAssessmentDoc[]>([]);
+
+  // shared loading/refresh
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-
-  const [activeTab, setActiveTab] = useState<TabKey>("not_posted");
 
   // delete modal
   const [deleteModalOpen, setDeleteModalOpen] = useState(false);
   const [scanToDelete, setScanToDelete] = useState<GardenScan | null>(null);
+  const [healthToDelete, setHealthToDelete] =
+    useState<HealthAssessmentDoc | null>(null);
   const [deleteMode, setDeleteMode] = useState<DeleteMode>("MAP_POST");
   const [deletingKey, setDeletingKey] = useState<string | null>(null);
 
@@ -128,13 +197,27 @@ const MyGardenScreen: FC = () => {
     setSelectedScan(null);
   };
 
-  const loadScans = useCallback(async () => {
+  // ✅ NEW: open/close health modal
+  const openHealthDetails = (doc: HealthAssessmentDoc) => {
+    setSelectedHealth(doc);
+    setHealthDetailsOpen(true);
+  };
+
+  const closeHealthDetails = () => {
+    setHealthDetailsOpen(false);
+    setSelectedHealth(null);
+  };
+
+  const loadAll = useCallback(async () => {
     if (!uid) return;
 
     try {
-      const data = await fetchPlantScans(uid);
+      const [plantData, healthData] = await Promise.all([
+        fetchPlantScans(uid),
+        fetchHealthAssessmentScans(uid),
+      ]);
 
-      const withKeys: GardenScan[] = data.map((scan) => ({
+      const withKeys: GardenScan[] = plantData.map((scan) => ({
         ...scan,
         _postKey: buildUniquePostKey({ uid, summary: scan }),
         _posted: false,
@@ -159,24 +242,26 @@ const MyGardenScreen: FC = () => {
           _posted: postedFlags[idx],
         })),
       );
+
+      setHealthScans(healthData);
     } catch (e) {
-      console.log("Failed to fetch scans:", e);
+      console.log("Failed to fetch garden data:", e);
     }
   }, [uid]);
 
   useEffect(() => {
     (async () => {
       setLoading(true);
-      await loadScans();
+      await loadAll();
       setLoading(false);
     })();
-  }, [loadScans]);
+  }, [loadAll]);
 
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
-    await loadScans();
+    await loadAll();
     setRefreshing(false);
-  }, [loadScans]);
+  }, [loadAll]);
 
   const filteredScans = useMemo(() => {
     return scans.filter((x) =>
@@ -184,17 +269,25 @@ const MyGardenScreen: FC = () => {
     );
   }, [scans, activeTab]);
 
-  // Open modal for delete (map post)
+  // ---- delete actions ----
   const confirmDeleteMapPost = (scan: GardenScan) => {
     setScanToDelete(scan);
+    setHealthToDelete(null);
     setDeleteMode("MAP_POST");
     setDeleteModalOpen(true);
   };
 
-  // Open modal for delete (plant scan)
   const confirmDeletePlantScan = (scan: GardenScan) => {
     setScanToDelete(scan);
+    setHealthToDelete(null);
     setDeleteMode("PLANT_SCAN");
+    setDeleteModalOpen(true);
+  };
+
+  const confirmDeleteHealthScan = (doc: HealthAssessmentDoc) => {
+    setHealthToDelete(doc);
+    setScanToDelete(null);
+    setDeleteMode("HEALTH_SCAN");
     setDeleteModalOpen(true);
   };
 
@@ -202,24 +295,30 @@ const MyGardenScreen: FC = () => {
     if (deletingKey) return;
     setDeleteModalOpen(false);
     setScanToDelete(null);
+    setHealthToDelete(null);
   };
 
   const handleDeleteConfirmed = async () => {
-    if (!uid || !scanToDelete) return;
-
-    const key =
-      deleteMode === "MAP_POST" ? scanToDelete._postKey : scanToDelete.id;
+    if (!uid) return;
 
     try {
+      const key =
+        deleteMode === "MAP_POST"
+          ? scanToDelete?._postKey
+          : deleteMode === "PLANT_SCAN"
+            ? scanToDelete?.id
+            : healthToDelete?.id;
+
+      if (!key) return;
+
       setDeletingKey(key);
 
-      if (deleteMode === "MAP_POST") {
+      if (deleteMode === "MAP_POST" && scanToDelete) {
         await deleteMapScanByUniquePostKey({
           uid,
           uniquePostKey: scanToDelete._postKey,
         });
 
-        // just mark as not posted
         setScans((prev) =>
           prev.map((x) =>
             x._postKey === scanToDelete._postKey ? { ...x, _posted: false } : x,
@@ -231,11 +330,10 @@ const MyGardenScreen: FC = () => {
           message: "Deleted",
           description: "Removed from the map successfully.",
         });
-      } else {
-        // Delete from plant_scans
-        await deletePlantScan({ uid, scanId: scanToDelete.id });
+      }
 
-        // remove from list entirely
+      if (deleteMode === "PLANT_SCAN" && scanToDelete) {
+        await deletePlantScan({ uid, scanId: scanToDelete.id });
         setScans((prev) => prev.filter((x) => x.id !== scanToDelete.id));
 
         showAlert({
@@ -245,8 +343,25 @@ const MyGardenScreen: FC = () => {
         });
       }
 
+      if (deleteMode === "HEALTH_SCAN" && healthToDelete) {
+        await deleteHealthAssessmentScan({ uid, scanId: healthToDelete.id });
+        setHealthScans((prev) =>
+          prev.filter((x) => x.id !== healthToDelete.id),
+        );
+
+        // if user deleted currently opened health doc, close modal
+        if (selectedHealth?.id === healthToDelete.id) closeHealthDetails();
+
+        showAlert({
+          type: "success",
+          message: "Deleted",
+          description: "Removed health assessment successfully.",
+        });
+      }
+
       setDeleteModalOpen(false);
       setScanToDelete(null);
+      setHealthToDelete(null);
     } catch (e: any) {
       console.log("Delete failed:", e);
       showAlert({
@@ -311,48 +426,86 @@ const MyGardenScreen: FC = () => {
         My KalikaScan
       </AppheaderText>
 
-      {/* Tabs */}
-      <View style={styles.tabs}>
+      {/* Mode switch: Plants | Health */}
+      <View style={styles.modeTabs}>
         <TouchableOpacity
-          style={[
-            styles.tabBtn,
-            activeTab === "not_posted" && styles.tabBtnActive,
-          ]}
-          onPress={() => setActiveTab("not_posted")}
+          style={[styles.modeBtn, mode === "plants" && styles.modeBtnActive]}
+          onPress={() => setMode("plants")}
           activeOpacity={0.9}
         >
           <Text
             style={[
-              styles.tabText,
-              activeTab === "not_posted" && styles.tabTextActive,
+              styles.modeText,
+              mode === "plants" && styles.modeTextActive,
             ]}
           >
-            Not Posted
+            Plants
           </Text>
         </TouchableOpacity>
 
         <TouchableOpacity
-          style={[styles.tabBtn, activeTab === "posted" && styles.tabBtnActive]}
-          onPress={() => setActiveTab("posted")}
+          style={[styles.modeBtn, mode === "health" && styles.modeBtnActive]}
+          onPress={() => setMode("health")}
           activeOpacity={0.9}
         >
           <Text
             style={[
-              styles.tabText,
-              activeTab === "posted" && styles.tabTextActive,
+              styles.modeText,
+              mode === "health" && styles.modeTextActive,
             ]}
           >
-            Posted
+            Health
           </Text>
         </TouchableOpacity>
       </View>
+
+      {/* Tabs (only for plants) */}
+      {mode === "plants" && (
+        <View style={styles.tabs}>
+          <TouchableOpacity
+            style={[
+              styles.tabBtn,
+              activeTab === "not_posted" && styles.tabBtnActive,
+            ]}
+            onPress={() => setActiveTab("not_posted")}
+            activeOpacity={0.9}
+          >
+            <Text
+              style={[
+                styles.tabText,
+                activeTab === "not_posted" && styles.tabTextActive,
+              ]}
+            >
+              Not Posted
+            </Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={[
+              styles.tabBtn,
+              activeTab === "posted" && styles.tabBtnActive,
+            ]}
+            onPress={() => setActiveTab("posted")}
+            activeOpacity={0.9}
+          >
+            <Text
+              style={[
+                styles.tabText,
+                activeTab === "posted" && styles.tabTextActive,
+              ]}
+            >
+              Posted
+            </Text>
+          </TouchableOpacity>
+        </View>
+      )}
 
       <View style={{ flex: 1 }}>
         {loading ? (
           <View style={styles.center}>
             <ActivityIndicator size={50} color="#569033" />
           </View>
-        ) : (
+        ) : mode === "plants" ? (
           <FlatList
             data={filteredScans}
             keyExtractor={(item) => item._postKey}
@@ -364,7 +517,6 @@ const MyGardenScreen: FC = () => {
                 deletingKey ===
                 (activeTab === "posted" ? scan._postKey : scan.id);
 
-              // ✅ consistent confidence source (same as modal)
               const topSuggestionProb = normalizeProbability(
                 (scan as any)?.topSuggestion?.probability,
               );
@@ -382,7 +534,6 @@ const MyGardenScreen: FC = () => {
                   onPress={() => openDetails(scan)}
                   style={styles.cardContainer}
                 >
-                  {/* ✅ Confidence badge - SAME look as ResultDetailsModal */}
                   {confidence && (
                     <View
                       style={[
@@ -401,9 +552,7 @@ const MyGardenScreen: FC = () => {
                       >
                         {confidence.label}
                       </Text>
-
                       <View style={styles.confidenceDivider} />
-
                       <Text
                         style={[
                           styles.confidencePercent,
@@ -415,7 +564,6 @@ const MyGardenScreen: FC = () => {
                     </View>
                   )}
 
-                  {/* Delete icon for POSTED (map post) */}
                   {scan._posted && activeTab === "posted" && (
                     <TouchableOpacity
                       style={styles.deleteBtn}
@@ -431,7 +579,6 @@ const MyGardenScreen: FC = () => {
                     </TouchableOpacity>
                   )}
 
-                  {/* Delete icon for NOT POSTED (plant scan doc) */}
                   {!scan._posted && activeTab === "not_posted" && (
                     <TouchableOpacity
                       style={styles.deleteBtn}
@@ -485,12 +632,141 @@ const MyGardenScreen: FC = () => {
               </View>
             }
           />
+        ) : (
+          // HEALTH LIST
+          <FlatList
+            data={healthScans}
+            keyExtractor={(item) => item.id}
+            numColumns={2}
+            columnWrapperStyle={styles.row}
+            contentContainerStyle={styles.list}
+            renderItem={({ item }) => {
+              const isDeleting = deletingKey === item.id;
+              const badge = getHealthBadge(item);
+
+              const title =
+                (item as any)?.title ??
+                (item as any)?.response?.result?.disease?.suggestions?.[0]
+                  ?.name ??
+                "Health Assessment";
+
+              const thumb =
+                (item as any)?.imageUrls?.[0] ??
+                (item as any)?.images?.[0] ??
+                null;
+
+              return (
+                <TouchableOpacity
+                  activeOpacity={0.85}
+                  // ✅ FIX: open modal instead of navigation
+                  onPress={() => openHealthDetails(item)}
+                  style={styles.cardContainer}
+                >
+                  {badge && (
+                    <View
+                      style={[
+                        styles.confidenceBadge,
+                        {
+                          backgroundColor: badge.bg,
+                          borderColor: badge.border,
+                        },
+                      ]}
+                    >
+                      <Text
+                        style={[styles.confidenceLabel, { color: badge.color }]}
+                      >
+                        {badge.label}
+                      </Text>
+
+                      {typeof badge.percent === "number" && (
+                        <>
+                          <View style={styles.confidenceDivider} />
+                          <Text
+                            style={[
+                              styles.confidencePercent,
+                              { color: badge.color },
+                            ]}
+                          >
+                            {badge.percent}%
+                          </Text>
+                        </>
+                      )}
+                    </View>
+                  )}
+
+                  <TouchableOpacity
+                    style={styles.deleteBtn}
+                    onPress={() => confirmDeleteHealthScan(item)}
+                    disabled={isDeleting}
+                    activeOpacity={0.8}
+                  >
+                    {isDeleting ? (
+                      <ActivityIndicator size="small" color="#111" />
+                    ) : (
+                      <Ionicons
+                        name="trash-outline"
+                        size={16}
+                        color="#F44336"
+                      />
+                    )}
+                  </TouchableOpacity>
+
+                  <View style={styles.imageWrapper}>
+                    {thumb ? (
+                      <Image
+                        source={{ uri: thumb }}
+                        style={styles.cardImage}
+                        resizeMode="cover"
+                      />
+                    ) : (
+                      <View
+                        style={[
+                          styles.cardImage,
+                          { alignItems: "center", justifyContent: "center" },
+                        ]}
+                      >
+                        <Ionicons name="image" size={28} color="#999" />
+                      </View>
+                    )}
+                  </View>
+
+                  <View style={{ padding: 8, overflow: "hidden" }}>
+                    <AppheaderText style={styles.cardTitle}>
+                      {title}
+                    </AppheaderText>
+                  </View>
+                </TouchableOpacity>
+              );
+            }}
+            refreshing={refreshing}
+            onRefresh={onRefresh}
+            showsVerticalScrollIndicator={false}
+            ListEmptyComponent={
+              <View style={styles.emptyBox}>
+                <Text style={styles.emptyTitle}>No health assessments yet</Text>
+                <Text style={styles.emptySub}>
+                  Scan plant health and it will appear here.
+                </Text>
+              </View>
+            }
+          />
         )}
 
+        {/* Plant details modal only (for plant scans) */}
         <ResultDetailsModal
           visible={detailsOpen}
           onClose={closeDetails}
           scan={selectedScan}
+        />
+
+        {/* Health assessment details modal */}
+        <HealthAssessmentDetailsModal
+          visible={healthDetailsOpen}
+          onClose={closeHealthDetails}
+          doc={selectedHealth} // we already have the doc, no need to refetch
+          // (optional) you can also pass uid+scanId, but not needed here
+          // uid={uid}
+          // scanId={selectedHealth?.id ?? null}
         />
 
         <ConfirmDeleteModal
@@ -498,12 +774,16 @@ const MyGardenScreen: FC = () => {
           title={
             deleteMode === "MAP_POST"
               ? "Delete map post?"
-              : "Delete scan from My Garden?"
+              : deleteMode === "PLANT_SCAN"
+                ? "Delete scan from My Garden?"
+                : "Delete health assessment?"
           }
           message={
             deleteMode === "MAP_POST"
               ? "This will remove it from the map. Your scan will remain in My Garden."
-              : "This will permanently remove this scan from your My Garden list."
+              : deleteMode === "PLANT_SCAN"
+                ? "This will permanently remove this scan from your My Garden list."
+                : "This will permanently remove this health assessment scan."
           }
           loading={!!deletingKey}
           onCancel={closeDeleteModal}
@@ -555,6 +835,28 @@ const styles = StyleSheet.create({
   name: { fontFamily: "Poppins-Bold", fontSize: 18 },
   email: { fontFamily: "Poppins-Medium", fontSize: 14, color: "gray" },
 
+  modeTabs: {
+    flexDirection: "row",
+    marginHorizontal: s(10),
+    marginBottom: s(8),
+    backgroundColor: "#f1f1f1",
+    borderRadius: 999,
+    padding: s(4),
+  },
+  modeBtn: {
+    flex: 1,
+    paddingVertical: vs(5),
+    borderRadius: 5,
+    alignItems: "center",
+    justifyContent: "center",
+    borderWidth: 1,
+    borderColor: AppColors.button,
+    marginHorizontal: s(6),
+  },
+  modeBtnActive: { backgroundColor: "#2E7D32" },
+  modeText: { fontFamily: "Poppins-Bold", color: "#444" },
+  modeTextActive: { color: "white" },
+
   tabs: {
     flexDirection: "row",
     marginHorizontal: s(10),
@@ -565,7 +867,7 @@ const styles = StyleSheet.create({
   },
   tabBtn: {
     width: "45%",
-    paddingVertical: vs(10),
+    paddingVertical: vs(5),
     borderRadius: 999,
     alignItems: "center",
     justifyContent: "center",
@@ -599,7 +901,6 @@ const styles = StyleSheet.create({
     marginHorizontal: s(6),
   },
 
-  // ✅ same badge style as ResultDetailsModal (scaled for card)
   confidenceBadge: {
     position: "absolute",
     zIndex: 11,

@@ -15,16 +15,34 @@ export type AuthStackParamList = {
   SignUpScreen: undefined;
   SecuredMainBottomTabs: undefined;
   AuthStack: undefined;
+
   FlorinScreen: {
     accessToken: string | null;
     plantName?: string | null;
     thumbnailUrl?: string | null;
     confidence?: ConfidenceInfo;
   };
+
   PlantSearchResultsScreen: {
     initialQuery?: string;
   };
+
+  // ✅ Health flow (navigation-based)
+  HealthCameraScreen: undefined;
+
+  HealthScanningScreen: {
+    imagesUri: string[];
+    imagesBase64: string[];
+    userLocation: { latitude: number; longitude: number };
+  };
+
+  HealthAssessmentResultScreen: undefined;
+
+  // other screens you already have
+  ResultScreen: undefined;
+  ProfileScreen: undefined;
 };
+
 export type NavigationStackParamList = {
   HomeScreen: undefined;
   MapScreen: undefined;
@@ -32,5 +50,3 @@ export type NavigationStackParamList = {
   ProfileScreen: undefined;
   ScanningScreen: undefined;
 };
-
-// const navigation = useNavigation<NavigationProp<RootStackParamList>>();

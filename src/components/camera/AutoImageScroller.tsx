@@ -3,7 +3,6 @@ import {
   Animated,
   Dimensions,
   FlatList,
-  Image,
   StyleSheet,
   View,
   Easing,
@@ -13,11 +12,11 @@ import LottieView from "lottie-react-native";
 const { height, width } = Dimensions.get("window");
 const ITEM_HEIGHT = height * 0.45;
 const ITEM_WIDTH = width * 0.8;
-const AUTO_SCROLL_INTERVAL = 3000; // 3 seconds
-const SCROLL_DURATION = 1000; // 1 second smooth scroll
+const AUTO_SCROLL_INTERVAL = 3000;
+const SCROLL_DURATION = 1000;
 
 interface AutoImageScrollerProps {
-  images: string[]; // array of image URLs
+  images: string[];
 }
 
 export default function AutoImageScroller({ images }: AutoImageScrollerProps) {
@@ -26,7 +25,11 @@ export default function AutoImageScroller({ images }: AutoImageScrollerProps) {
   const indexRef = useRef(0);
   const [activeIndex, setActiveIndex] = useState(0);
 
-  // Smooth auto-scroll
+  // prevent crash if empty
+  const safeImages = images?.length
+    ? images
+    : ["https://via.placeholder.com/400"];
+
   useEffect(() => {
     const listenerId = scrollY.addListener(({ value }) => {
       const currentIndex = Math.round(value / (ITEM_HEIGHT + 20));
@@ -34,7 +37,7 @@ export default function AutoImageScroller({ images }: AutoImageScrollerProps) {
     });
 
     const timer = setInterval(() => {
-      indexRef.current = (indexRef.current + 1) % images.length;
+      indexRef.current = (indexRef.current + 1) % safeImages.length;
 
       Animated.timing(scrollY, {
         toValue: indexRef.current * (ITEM_HEIGHT + 20),
@@ -53,13 +56,13 @@ export default function AutoImageScroller({ images }: AutoImageScrollerProps) {
       clearInterval(timer);
       scrollY.removeListener(listenerId);
     };
-  }, [images]);
+  }, [safeImages]);
 
   return (
     <View style={{ height: "100%", width: "100%" }}>
       <Animated.FlatList
         ref={listRef}
-        data={images}
+        data={safeImages}
         keyExtractor={(_, index) => index.toString()}
         showsVerticalScrollIndicator={false}
         scrollEnabled={false}
@@ -93,19 +96,22 @@ export default function AutoImageScroller({ images }: AutoImageScrollerProps) {
           return (
             <Animated.View style={[styles.card, { opacity }]}>
               <View style={styles.cardContent}>
+                {/* Image */}
                 <Animated.Image
                   source={{ uri: item }}
                   style={[styles.image, { transform: [{ scale }] }]}
                   resizeMode="cover"
                 />
 
+                {/* Scanner Overlay */}
                 {activeIndex === index && (
                   <View style={styles.lottieContainer}>
                     <LottieView
                       autoPlay
                       loop
+                      resizeMode="cover"
                       style={styles.lottie}
-                      source={require("../../assets/scanner.json")}
+                      source={require("../../assets/scanner2.json")}
                     />
                   </View>
                 )}
@@ -125,6 +131,7 @@ const styles = StyleSheet.create({
     position: "relative",
     overflow: "hidden",
   },
+
   card: {
     height: ITEM_HEIGHT,
     width: ITEM_WIDTH,
@@ -137,17 +144,23 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.3,
     shadowRadius: 8,
   },
+
   image: {
     width: "100%",
     height: "100%",
     borderRadius: 16,
   },
+
+  /* Scanner overlay */
   lottieContainer: {
     ...StyleSheet.absoluteFillObject,
     borderRadius: 16,
     overflow: "hidden",
+    backgroundColor: "rgba(0,0,0,0.15)",
   },
+
   lottie: {
-    ...StyleSheet.absoluteFillObject,
+    width: "100%",
+    height: "100%",
   },
 });

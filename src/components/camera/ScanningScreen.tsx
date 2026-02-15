@@ -1,6 +1,6 @@
 import { FC, useEffect, useRef } from "react";
 import { StyleSheet, View, Text, ActivityIndicator } from "react-native";
-import AutoImageScroller from "./AutoScrollingPlantList";
+import AutoImageScroller from "./AutoImageScroller";
 import { vs } from "react-native-size-matters";
 import { useDispatch, useSelector } from "react-redux";
 import {
@@ -10,6 +10,7 @@ import {
 } from "../../store/reducers/scanImagesSlice";
 import type { RootState, AppDispatch } from "../../store/store";
 import { useNavigation } from "@react-navigation/native";
+import { AppColors } from "../../styles/colors";
 
 interface Props {
   imagesUri: string[];
@@ -101,20 +102,21 @@ const ScanningScreen: FC<Props> = ({
 };
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: "#569033", paddingHorizontal: 16 },
+  container: { flex: 1, backgroundColor: "#72ac51", paddingHorizontal: 16 },
   scrollerContainer: { flex: 1, marginBottom: vs(20) },
   messageContainer: { alignItems: "center", marginBottom: vs(20) },
   title: {
     fontSize: 22,
-    fontWeight: "bold",
-    color: "white",
+    fontFamily: "Poppins-Bold",
+    color: "black",
     marginBottom: vs(8),
   },
   subtitle: {
     fontSize: 16,
-    color: "white",
+    color: "black",
     textAlign: "center",
     lineHeight: 22,
+    fontFamily: "Poppins-Medium",
   },
   footer: {
     height: vs(60),

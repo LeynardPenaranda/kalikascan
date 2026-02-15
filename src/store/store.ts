@@ -4,6 +4,8 @@ import { combineReducers } from "@reduxjs/toolkit";
 import userSlice from "./reducers/userSlice";
 import scanImagesSlice from "./reducers/scanImagesSlice";
 import settingsSlice from "./reducers/settingsSlice";
+import healthAssessmentSlice from "./reducers/healthAssessmentSlice";
+
 import {
   persistStore,
   persistReducer,
@@ -21,13 +23,19 @@ const rootReducer = combineReducers({
   userSlice,
   scanImagesSlice,
   settingsSlice,
+  healthAssessmentSlice,
 });
 
 // Persist config
 const persistConfig = {
   key: "kalikascan-persisted",
   storage: AsyncStorage,
-  whitelist: ["userSlice", "scanImagesSlice", "settingsSlice"], // add slices to make it persisted or stored in localStorage
+  whitelist: [
+    "userSlice",
+    "scanImagesSlice",
+    "settingsSlice",
+    "healthAssessmentSlice",
+  ], // add slices to make it persisted or stored in localStorage
 };
 
 // Wrap combined reducer
