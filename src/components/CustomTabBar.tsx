@@ -4,7 +4,13 @@ import { BottomTabBarProps } from "@react-navigation/bottom-tabs";
 import { useSelector } from "react-redux";
 import { RootState } from "../store/store";
 
-import { Ionicons, MaterialCommunityIcons, Feather } from "@expo/vector-icons";
+import {
+  Ionicons,
+  MaterialCommunityIcons,
+  Feather,
+  FontAwesome5,
+  Octicons,
+} from "@expo/vector-icons";
 
 export default function CustomTabBar({
   state,
@@ -17,9 +23,9 @@ export default function CustomTabBar({
 
     switch (routeName) {
       case "HomeScreen":
-        return <Ionicons name="home" size={size} color={color} />;
+        return <Octicons name="home-fill" size={size} color={color} />;
       case "MapScreen":
-        return <Ionicons name="map" size={size} color={color} />;
+        return <FontAwesome5 name="map-marked-alt" size={size} color={color} />;
       case "ChatbotScreen":
         return (
           <Image

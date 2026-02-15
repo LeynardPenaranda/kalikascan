@@ -13,7 +13,7 @@ import {
 } from "react-native";
 import { s, vs } from "react-native-size-matters";
 import { AppColors } from "../../styles/colors";
-import { FontAwesome, MaterialIcons } from "@expo/vector-icons";
+import { AntDesign, FontAwesome, MaterialIcons } from "@expo/vector-icons";
 import { useSelector } from "react-redux";
 import { RootState } from "../../store/store";
 import AppheaderText from "../../components/ui/AppheaderText";
@@ -33,6 +33,8 @@ import FlorinCard from "../../components/home-cards/FlorinCard";
 import NearbyCard from "../../components/home-cards/NearbyCard";
 import MyGardenCard from "../../components/home-cards/MyGardenCard";
 
+import ResultDetailsModal from "../../components/ui/ResultDetailsModal";
+
 import type { PlantScanHome } from "../../types/home";
 import {
   useNearbyDiscoveries,
@@ -41,11 +43,15 @@ import {
 
 const HomeScreen: FC = () => {
   const navigation = useNavigation<NavigationProp<NavigationStackParamList>>();
-  const { imageUrl, displayName, email, uid } = useSelector(
+  const { imageUrl, displayName, uid } = useSelector(
     (state: RootState) => state.userSlice,
   );
 
   const [search, setSearch] = useState("");
+
+  //  modal state (same pattern as MyGarden)
+  const [selectedScan, setSelectedScan] = useState<PlantScanHome | null>(null);
+  const [detailsOpen, setDetailsOpen] = useState(false);
 
   //  greeting (morning/afternoon/evening)
   const greeting = useMemo(() => getGreetingNow(), []);
@@ -86,30 +92,31 @@ const HomeScreen: FC = () => {
     [navigation],
   );
 
-  // if you have a dedicated history screen, change this
-  const goHistory = useCallback(
-    () => navigation.navigate("MyGardenScreen" as any),
-    [navigation],
-  );
-
   const goChatbotTab = useCallback(() => {
     navigation.navigate("ChatbotScreen" as any);
   }, [navigation]);
 
-  const openScanDetails = useCallback(
-    (scanId: string) => navigation.navigate("ResultScreen" as any, { scanId }),
-    [navigation],
-  );
+  //  open/close ResultDetailsModal
+  const openDetails = useCallback((scan: PlantScanHome) => {
+    setSelectedScan(scan);
+    setDetailsOpen(true);
+  }, []);
 
+  const closeDetails = useCallback(() => {
+    setDetailsOpen(false);
+    setSelectedScan(null);
+  }, []);
+
+  //  Last Identified cards open modal (NOT navigate)
   const renderRecent = useCallback(
     ({ item }: { item: PlantScanHome }) => (
       <RecentPlantCard
         scan={item}
-        onPress={() => openScanDetails(item.id)}
+        onPress={() => openDetails(item)}
         styles={styles}
       />
     ),
-    [openScanDetails],
+    [openDetails],
   );
 
   const firstName = displayName?.trim().split(/\s+/)[0];
@@ -179,15 +186,12 @@ const HomeScreen: FC = () => {
             }}
           >
             <Text style={{ color: "white" }}>Plant Health Assessment</Text>
-            <MaterialIcons name="health-and-safety" size={20} color="white" />
+            <AntDesign name="scan" size={20} color="white" />
           </TouchableOpacity>
         </View>
-        <SectionHeader
-          title="Last Identified"
-          actionText="See all"
-          onPressAction={goHistory}
-          styles={styles}
-        />
+
+        {/*  No history screen: remove "See all" + onPressAction */}
+        <SectionHeader title="Last Identified" styles={styles} />
 
         {loadingScans ? (
           <View style={{ paddingVertical: vs(16), alignItems: "center" }}>
@@ -238,6 +242,13 @@ const HomeScreen: FC = () => {
           styles={styles}
         />
       </ScrollView>
+
+      {/*  Put modal once (outside ScrollView is ok too) */}
+      <ResultDetailsModal
+        visible={detailsOpen}
+        onClose={closeDetails}
+        scan={selectedScan as any} // keep as any if your modal expects PlantScanDoc
+      />
     </View>
   );
 };
@@ -256,7 +267,7 @@ const styles = StyleSheet.create({
   introUserContainer: {
     width: "100%",
     minHeight: vs(110),
-    backgroundColor: AppColors.button,
+    backgroundColor: "#rgb(122, 179, 86)",
     alignItems: "center",
     justifyContent: "space-around",
     flexDirection: "row",

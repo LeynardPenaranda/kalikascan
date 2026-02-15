@@ -42,6 +42,59 @@ type GardenScan = PlantScanDoc & {
 type TabKey = "not_posted" | "posted";
 type DeleteMode = "MAP_POST" | "PLANT_SCAN";
 
+/**
+ * ✅ SAME normalization as ResultDetailsModal
+ * - normalize values that might be 0..1 OR 0..100
+ */
+function normalizeProbability(raw: any): number | null {
+  if (typeof raw !== "number" || !Number.isFinite(raw)) return null;
+
+  // handle 85 -> 0.85 if stored as percent
+  const normalized = raw > 1 ? raw / 100 : raw;
+
+  // clamp 0..1
+  return Math.max(0, Math.min(1, normalized));
+}
+
+/**
+ * ✅ SAME thresholds + colors as ResultDetailsModal
+ */
+const getConfidence = (p?: number | null) => {
+  if (typeof p !== "number") return null;
+
+  const clamped = Math.max(0, Math.min(1, p));
+  const percent = Math.round(clamped * 100);
+
+  if (clamped >= 0.85)
+    return {
+      value: clamped,
+      percent,
+      label: "High" as const,
+      color: "#2E7D32",
+      bg: "#E8F5E9",
+      border: "#C8E6C9",
+    };
+
+  if (clamped >= 0.6)
+    return {
+      value: clamped,
+      percent,
+      label: "Medium" as const,
+      color: "#F9A825",
+      bg: "#FFF8E1",
+      border: "#FFECB3",
+    };
+
+  return {
+    value: clamped,
+    percent,
+    label: "Low" as const,
+    color: "#C62828",
+    bg: "#FFEBEE",
+    border: "#FFCDD2",
+  };
+};
+
 const MyGardenScreen: FC = () => {
   const navigation = useNavigation<NavigationProp<NavigationStackParamList>>();
   const { showAlert } = useAlert();
@@ -179,7 +232,7 @@ const MyGardenScreen: FC = () => {
           description: "Removed from the map successfully.",
         });
       } else {
-        //  Delete from plant_scans
+        // Delete from plant_scans
         await deletePlantScan({ uid, scanId: scanToDelete.id });
 
         // remove from list entirely
@@ -311,12 +364,57 @@ const MyGardenScreen: FC = () => {
                 deletingKey ===
                 (activeTab === "posted" ? scan._postKey : scan.id);
 
+              // ✅ consistent confidence source (same as modal)
+              const topSuggestionProb = normalizeProbability(
+                (scan as any)?.topSuggestion?.probability,
+              );
+              const isPlantProb = normalizeProbability(
+                (scan as any)?.isPlant?.probability,
+              );
+              const rootProb = normalizeProbability((scan as any)?.probability);
+
+              const finalProb = topSuggestionProb ?? isPlantProb ?? rootProb;
+              const confidence = getConfidence(finalProb);
+
               return (
                 <TouchableOpacity
                   activeOpacity={0.85}
                   onPress={() => openDetails(scan)}
                   style={styles.cardContainer}
                 >
+                  {/* ✅ Confidence badge - SAME look as ResultDetailsModal */}
+                  {confidence && (
+                    <View
+                      style={[
+                        styles.confidenceBadge,
+                        {
+                          backgroundColor: confidence.bg,
+                          borderColor: confidence.border,
+                        },
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.confidenceLabel,
+                          { color: confidence.color },
+                        ]}
+                      >
+                        {confidence.label}
+                      </Text>
+
+                      <View style={styles.confidenceDivider} />
+
+                      <Text
+                        style={[
+                          styles.confidencePercent,
+                          { color: confidence.color },
+                        ]}
+                      >
+                        {confidence.percent}%
+                      </Text>
+                    </View>
+                  )}
+
                   {/* Delete icon for POSTED (map post) */}
                   {scan._posted && activeTab === "posted" && (
                     <TouchableOpacity
@@ -501,9 +599,37 @@ const styles = StyleSheet.create({
     marginHorizontal: s(6),
   },
 
+  // ✅ same badge style as ResultDetailsModal (scaled for card)
+  confidenceBadge: {
+    position: "absolute",
+    zIndex: 11,
+    top: s(8),
+    left: s(8),
+    flexDirection: "row",
+    alignItems: "center",
+    paddingHorizontal: s(10),
+    paddingVertical: vs(4),
+    borderRadius: 999,
+    gap: 8,
+    borderWidth: 1,
+  },
+  confidenceLabel: {
+    fontFamily: "Poppins-Bold",
+    fontSize: s(11),
+  },
+  confidenceDivider: {
+    width: 1,
+    height: 12,
+    backgroundColor: "#00000022",
+  },
+  confidencePercent: {
+    fontFamily: "Poppins-Bold",
+    fontSize: s(11),
+  },
+
   deleteBtn: {
     position: "absolute",
-    zIndex: 10,
+    zIndex: 12,
     top: s(8),
     right: s(8),
     width: s(28),
