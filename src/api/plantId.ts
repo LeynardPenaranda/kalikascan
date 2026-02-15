@@ -53,3 +53,32 @@ export async function identifyPlantId(params: {
     throw error;
   }
 }
+
+// delete the identify plant in the plant.id
+export async function deletePlantIdIdentification(accessToken: string) {
+  if (!API_KEY) throw new Error("Missing Plant.id API key in env.");
+  if (!accessToken) return true;
+
+  const url = `https://plant.id/api/v3/identification/${encodeURIComponent(
+    accessToken,
+  )}`;
+
+  try {
+    await axios.delete(url, {
+      headers: {
+        "Api-Key": API_KEY,
+        "Content-Type": "application/json",
+      },
+      timeout: 30000,
+    });
+
+    return true;
+  } catch (error: any) {
+    // Best-effort: treat "already deleted" / "not found" as success
+    const status = error?.response?.status;
+    if (status === 404 || status === 410) return true;
+
+    // if you want to silently ignore all failures, just "return true" here
+    throw error;
+  }
+}

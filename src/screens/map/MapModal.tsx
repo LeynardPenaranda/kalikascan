@@ -44,6 +44,24 @@ interface Props {
 const { height: SCREEN_HEIGHT } = Dimensions.get("window");
 type UserRole = "regular" | "expert";
 
+/**  Normalizes probability that might be 0..1 OR 0..100 */
+function normalizeProbability(raw: any): number | null {
+  if (typeof raw !== "number" || !Number.isFinite(raw)) return null;
+
+  // If stored as 85 instead of 0.85, convert it.
+  const normalized = raw > 1 ? raw / 100 : raw;
+
+  return Math.max(0, Math.min(1, normalized));
+}
+
+function getConfidence(p?: number | null) {
+  if (typeof p !== "number") return null;
+
+  if (p >= 0.85) return { label: "High", color: "#2E7D32", bg: "#E8F5E9" };
+  if (p >= 0.6) return { label: "Medium", color: "#F9A825", bg: "#FFF8E1" };
+  return { label: "Low", color: "#C62828", bg: "#FFEBEE" };
+}
+
 const MapModal: FC<Props> = ({ visible, onClose, selectedPost }) => {
   const slideAnim = useRef(new Animated.Value(SCREEN_HEIGHT)).current;
 
@@ -65,25 +83,20 @@ const MapModal: FC<Props> = ({ visible, onClose, selectedPost }) => {
   const [expertsModalVisible, setExpertsModalVisible] = useState(false);
   const [commentsOpen, setCommentsOpen] = useState(false);
 
-  // Caption expand / measure
   const [expanded, setExpanded] = useState(false);
   const [fullLineCount, setFullLineCount] = useState(0);
   const [captionWidth, setCaptionWidth] = useState<number>(0);
 
-  // Expert actions loading
   const [verifying, setVerifying] = useState(false);
   const [invalidating, setInvalidating] = useState(false);
 
-  // ✅ Current user uid (prefer Firebase auth, fallback to redux)
   const currentUid = auth.currentUser?.uid ?? uidRedux ?? null;
 
-  // ✅ FIX: define currentUserSnapshot (for CommentsModal / saving comment user snapshot)
   const currentUserSnapshot = useMemo(() => {
     const authUser = auth.currentUser;
 
     const displayName =
       displayNameRedux ?? usernameRedux ?? authUser?.displayName ?? "Unknown";
-
     const email = emailRedux ?? authUser?.email ?? "N/A";
     const photoURL = photoURLRedux ?? authUser?.photoURL ?? undefined;
 
@@ -123,7 +136,6 @@ const MapModal: FC<Props> = ({ visible, onClose, selectedPost }) => {
 
   const isCurrentUserExpert = role === "expert";
 
-  //Expert onToggle
   const onToggleVerify = async () => {
     if (!currentUid || !isCurrentUserExpert) return;
     if (invalidating || verifying) return;
@@ -165,7 +177,6 @@ const MapModal: FC<Props> = ({ visible, onClose, selectedPost }) => {
   const toUserRole = (r: unknown): UserRole =>
     r === "expert" ? "expert" : "regular";
 
-  //  IMAGES: prefer plant.imageUrls, fallback to rawSummary.imageUrls (if any)
   const images = useMemo(() => {
     const plantUrls = selectedPost?.plant?.imageUrls ?? [];
     if (plantUrls.length > 0) return plantUrls;
@@ -174,21 +185,39 @@ const MapModal: FC<Props> = ({ visible, onClose, selectedPost }) => {
     return rawUrls;
   }, [selectedPost]);
 
-  //  TOP SUGGESTION from Plant.id is here:
   const topSuggestion = useMemo<PlantIdTopSuggestion | null>(() => {
     return (selectedPost as any)?.rawSummary?.topSuggestion ?? null;
   }, [selectedPost]);
 
-  //  MAIN NAME: show Top Suggestion name first, else plant.scientificName
   const mainName = useMemo(() => {
     return (
       topSuggestion?.name ?? selectedPost?.plant?.scientificName ?? "Unknown"
     );
   }, [topSuggestion, selectedPost]);
 
-  const topProbability = topSuggestion?.probability; // number | undefined
+  /**
+   *  CONSISTENT CONFIDENCE (same as ResultDetailsModal)
+   * Priority:
+   * 1) topSuggestion.probability
+   * 2) rawSummary.isPlant.probability
+   * 3) rawSummary.probability
+   */
+  const probability01 = useMemo(() => {
+    const fromTop = normalizeProbability(topSuggestion?.probability);
+    const fromIsPlant = normalizeProbability(
+      (selectedPost as any)?.rawSummary?.isPlant?.probability,
+    );
+    const fromRoot = normalizeProbability(
+      (selectedPost as any)?.rawSummary?.probability,
+    );
+    return fromTop ?? fromIsPlant ?? fromRoot ?? null;
+  }, [topSuggestion?.probability, selectedPost]);
 
-  //  Description: prefer plant.description, fallback to topSuggestion.description
+  const confidence = useMemo(
+    () => getConfidence(probability01),
+    [probability01],
+  );
+
   const descriptionText = useMemo(() => {
     const plantDesc = selectedPost?.plant?.description?.trim();
     if (plantDesc) return plantDesc;
@@ -199,7 +228,6 @@ const MapModal: FC<Props> = ({ visible, onClose, selectedPost }) => {
     return "N/A";
   }, [selectedPost, topSuggestion]);
 
-  //  Common uses: from topSuggestion.common_uses (based on your data)
   const commonUsesText = useMemo(() => {
     const uses = (topSuggestion as any)?.common_uses?.trim();
     return uses && uses.length > 0 ? uses : "N/A";
@@ -210,7 +238,6 @@ const MapModal: FC<Props> = ({ visible, onClose, selectedPost }) => {
     return uses && uses.length > 0 ? uses : "N/A";
   }, [topSuggestion]);
 
-  // Similar Images
   const similarItems = useMemo(() => {
     const arr = (topSuggestion as any)?.similar_images ?? [];
     if (!Array.isArray(arr)) return [];
@@ -225,13 +252,11 @@ const MapModal: FC<Props> = ({ visible, onClose, selectedPost }) => {
       .filter((x: any) => typeof x.url === "string" && x.url.length > 0);
   }, [topSuggestion]);
 
-  // Synonyms of the plant
   const synonyms = useMemo(() => {
     const list = (topSuggestion as any)?.synonyms ?? [];
     return Array.isArray(list) ? list.filter((x) => typeof x === "string") : [];
   }, [topSuggestion]);
 
-  //  Care tips (optional)
   const bestWatering = (topSuggestion as any)?.best_watering ?? null;
   const bestSoilType = (topSuggestion as any)?.best_soil_type ?? null;
   const bestLight = (topSuggestion as any)?.best_light_condition ?? null;
@@ -246,7 +271,6 @@ const MapModal: FC<Props> = ({ visible, onClose, selectedPost }) => {
     (selectedPost as any)?.readableLocation ?? "N/A"
   }`;
 
-  //  ARRAY-DRIVEN verification
   const posterRole = selectedPost.userSnapshot?.role ?? "regular";
   const isExpertPost = posterRole === "expert";
 
@@ -256,7 +280,6 @@ const MapModal: FC<Props> = ({ visible, onClose, selectedPost }) => {
   const validatedCount = validatedBy.length;
   const invalidatedCount = invalidatedBy.length;
 
-  // this expert’s current vote (for button text + active state)
   const thisExpertValidated = currentUid
     ? validatedBy.some((x: any) => x.uid === currentUid)
     : false;
@@ -265,7 +288,6 @@ const MapModal: FC<Props> = ({ visible, onClose, selectedPost }) => {
     ? invalidatedBy.some((x: any) => x.uid === currentUid)
     : false;
 
-  //  plural helpers
   const expertWord = (count: number) => (count === 1 ? "expert" : "experts");
 
   const shouldShowInvalidated =
@@ -294,15 +316,11 @@ const MapModal: FC<Props> = ({ visible, onClose, selectedPost }) => {
 
   const showExpertControls = isCurrentUserExpert && !isExpertPost;
 
-  const getConfidence = (p?: number | null) => {
-    if (typeof p !== "number") return null;
-
-    if (p >= 0.85) return { label: "High", color: "#2E7D32", bg: "#E8F5E9" };
-    if (p >= 0.6) return { label: "Medium", color: "#F9A825", bg: "#FFF8E1" };
-    return { label: "Low", color: "#C62828", bg: "#FFEBEE" };
-  };
-
-  const confidence = getConfidence(topProbability);
+  //  Consistent percent string from normalized probability01
+  const confidencePercentText =
+    typeof probability01 === "number"
+      ? `${(probability01 * 100).toFixed(1)}%`
+      : "N/A";
 
   return (
     <Modal
@@ -321,7 +339,6 @@ const MapModal: FC<Props> = ({ visible, onClose, selectedPost }) => {
           style={[styles.container, { transform: [{ translateY: slideAnim }] }]}
         >
           <View style={styles.header}>
-            {/* Modal Header */}
             <View style={styles.userRow}>
               <UserBadge
                 role={toUserRole(selectedPost.userSnapshot?.role)}
@@ -360,7 +377,7 @@ const MapModal: FC<Props> = ({ visible, onClose, selectedPost }) => {
             </TouchableOpacity>
           </View>
 
-          {/*  Banner */}
+          {/* Banner */}
           <View
             style={{
               width: "100%",
@@ -387,20 +404,17 @@ const MapModal: FC<Props> = ({ visible, onClose, selectedPost }) => {
             </Text>
           </View>
 
-          {/* Content Section */}
           <ScrollView
             style={styles.content}
             contentContainerStyle={styles.scrollContent}
             showsVerticalScrollIndicator={false}
           >
-            {/* Caption Block with width measurement */}
             <View
               style={styles.captionBlock}
               onLayout={(e) => setCaptionWidth(e.nativeEvent.layout.width)}
             >
               <Text style={styles.label}>Caption</Text>
 
-              {/* Hidden measurer */}
               <Text
                 style={[
                   styles.captionText,
@@ -415,7 +429,6 @@ const MapModal: FC<Props> = ({ visible, onClose, selectedPost }) => {
                 {caption}
               </Text>
 
-              {/* Visible caption */}
               <Text
                 style={styles.captionText}
                 numberOfLines={expanded ? undefined : 10}
@@ -434,7 +447,6 @@ const MapModal: FC<Props> = ({ visible, onClose, selectedPost }) => {
 
             <ImageMapCarousel images={images} />
 
-            {/* Details section */}
             <View style={styles.sectionContent}>
               <View
                 style={{
@@ -446,7 +458,6 @@ const MapModal: FC<Props> = ({ visible, onClose, selectedPost }) => {
                   flexWrap: "wrap",
                 }}
               >
-                {/* Heart and Comment */}
                 <View>
                   <LikeCommentBar
                     postId={selectedPost.id}
@@ -464,7 +475,6 @@ const MapModal: FC<Props> = ({ visible, onClose, selectedPost }) => {
                   />
                 </View>
 
-                {/* Expert controls */}
                 {showExpertControls && (
                   <View style={styles.expertActions}>
                     <TouchableOpacity
@@ -508,7 +518,6 @@ const MapModal: FC<Props> = ({ visible, onClose, selectedPost }) => {
                 )}
               </View>
 
-              {/* Overlapping Avatars and View all experts */}
               <View style={{ width: s(140), position: "relative" }}>
                 {expertsToShow.length > 0 && (
                   <OverlappingAvatars
@@ -522,10 +531,9 @@ const MapModal: FC<Props> = ({ visible, onClose, selectedPost }) => {
 
               <Text style={styles.subTitle}>Captured In: {fullAddress}</Text>
 
-              {/* TOP SUGGESTION block */}
               <Text style={styles.name}>{mainName}</Text>
 
-              {/* Confidence Level or Percentage */}
+              {/*  Confidence (consistent) */}
               {confidence && (
                 <View
                   style={[
@@ -550,9 +558,7 @@ const MapModal: FC<Props> = ({ visible, onClose, selectedPost }) => {
                       { color: confidence.color },
                     ]}
                   >
-                    {typeof topProbability === "number"
-                      ? `${(topProbability * 100).toFixed(1)}%`
-                      : "N/A"}
+                    {confidencePercentText}
                   </Text>
                 </View>
               )}
@@ -571,18 +577,15 @@ const MapModal: FC<Props> = ({ visible, onClose, selectedPost }) => {
                 )}
               </View>
 
-              {/* Description */}
               <View style={styles.boxWhite}>
                 <Text style={styles.label}>Description</Text>
                 <Text style={styles.bodyText}>{descriptionText}</Text>
               </View>
 
-              {/* Commmon Uses */}
               <InfoDropdown title="Common Uses">
                 <Text style={styles.bodyText}>{commonUsesText}</Text>
               </InfoDropdown>
 
-              {/* OPTIONAL: Care tips from topSuggestion */}
               <InfoDropdown title="Toxicity">
                 <Text style={styles.bodyText}>{toxicity ?? "N/A"}</Text>
               </InfoDropdown>
@@ -605,11 +608,9 @@ const MapModal: FC<Props> = ({ visible, onClose, selectedPost }) => {
                 </Text>
               </InfoDropdown>
 
-              {/* Similar Images (with % similarity) */}
               <Text style={styles.label}>Similar Images</Text>
               <SimilarImagesCarousel items={similarItems} />
 
-              {/* Synonyms Section */}
               <View style={{ alignItems: "center" }}>
                 <SynonymsSection
                   synonyms={synonyms}
@@ -621,7 +622,6 @@ const MapModal: FC<Props> = ({ visible, onClose, selectedPost }) => {
           </ScrollView>
         </Animated.View>
 
-        {/* Experts who verified Modal */}
         <ExpertsListModal
           visible={expertsModalVisible}
           onClose={() => setExpertsModalVisible(false)}
@@ -638,10 +638,7 @@ const MapModal: FC<Props> = ({ visible, onClose, selectedPost }) => {
 };
 
 const styles = StyleSheet.create({
-  overlay: {
-    flex: 1,
-    justifyContent: "flex-end",
-  },
+  overlay: { flex: 1, justifyContent: "flex-end" },
   backdrop: {
     ...StyleSheet.absoluteFillObject,
     backgroundColor: "rgba(0,0,0,0.3)",
@@ -682,11 +679,7 @@ const styles = StyleSheet.create({
   },
 
   badge: { position: "absolute", top: 0, zIndex: 1, left: s(38) },
-  badgeContainer: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    marginTop: 6,
-  },
+  badgeContainer: { flexDirection: "row", flexWrap: "wrap", marginTop: 6 },
 
   CommonNamebadge: {
     backgroundColor: "#2E7D32",
@@ -697,11 +690,8 @@ const styles = StyleSheet.create({
     marginBottom: 6,
   },
 
-  badgeText: {
-    color: "#FFFFFF",
-    fontSize: 12,
-    fontWeight: "600",
-  },
+  badgeText: { color: "#FFFFFF", fontSize: 12, fontWeight: "600" },
+
   avatar: {
     width: s(50),
     height: vs(45),
@@ -726,10 +716,7 @@ const styles = StyleSheet.create({
     position: "relative",
   },
 
-  sectionContent: {
-    paddingTop: s(14),
-    paddingHorizontal: s(10),
-  },
+  sectionContent: { paddingTop: s(14), paddingHorizontal: s(10) },
 
   name: {
     fontSize: s(28),
@@ -739,7 +726,6 @@ const styles = StyleSheet.create({
   },
 
   label: { fontWeight: "bold", marginTop: 10, marginBottom: 4 },
-
   bodyText: { color: "#333", lineHeight: 18, textAlign: "justify" },
 
   captionText: {
@@ -782,9 +768,7 @@ const styles = StyleSheet.create({
     backgroundColor: "#1DA1F2",
   },
 
-  verifyBtnActive: {
-    backgroundColor: "#167cc0",
-  },
+  verifyBtnActive: { backgroundColor: "#167cc0" },
 
   invalidateBtn: {
     flexDirection: "row",
@@ -797,15 +781,14 @@ const styles = StyleSheet.create({
     backgroundColor: "#D32F2F",
   },
 
-  invalidateBtnActive: {
-    backgroundColor: "#B71C1C",
-  },
+  invalidateBtnActive: { backgroundColor: "#B71C1C" },
 
   expertBtnText: {
     color: "white",
     fontFamily: "Poppins-Bold",
     fontSize: s(12),
   },
+
   confidenceBadge: {
     alignSelf: "center",
     marginTop: 6,
@@ -817,10 +800,7 @@ const styles = StyleSheet.create({
     gap: 8,
   },
 
-  confidenceLabel: {
-    fontFamily: "Poppins-Bold",
-    fontSize: 12,
-  },
+  confidenceLabel: { fontFamily: "Poppins-Bold", fontSize: 12 },
 
   confidenceDivider: {
     width: 1,
@@ -828,10 +808,7 @@ const styles = StyleSheet.create({
     backgroundColor: "#00000022",
   },
 
-  confidencePercent: {
-    fontFamily: "Poppins-Bold",
-    fontSize: 13,
-  },
+  confidencePercent: { fontFamily: "Poppins-Bold", fontSize: 13 },
 
   boxWhite: {
     width: "100%",

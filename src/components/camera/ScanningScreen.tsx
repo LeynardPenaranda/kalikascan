@@ -30,7 +30,7 @@ const ScanningScreen: FC<Props> = ({
     (s: RootState) => s.scanImagesSlice,
   );
 
-  // ✅ unique run id for THIS screen mount
+  // unique run id for THIS screen mount
   const myRunId = useRef<string>(
     `${Date.now()}-${Math.random().toString(16).slice(2)}`,
   ).current;

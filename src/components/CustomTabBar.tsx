@@ -1,5 +1,5 @@
 import React from "react";
-import { View, TouchableOpacity, Text, StyleSheet } from "react-native";
+import { View, TouchableOpacity, Text, StyleSheet, Image } from "react-native";
 import { BottomTabBarProps } from "@react-navigation/bottom-tabs";
 import { useSelector } from "react-redux";
 import { RootState } from "../store/store";
@@ -22,10 +22,10 @@ export default function CustomTabBar({
         return <Ionicons name="map" size={size} color={color} />;
       case "ChatbotScreen":
         return (
-          <MaterialCommunityIcons
-            name="robot-outline"
-            size={size}
-            color={color}
+          <Image
+            source={require("../assets/ai/Florin.png")}
+            style={[styles.aiIcon, { opacity: focused ? 1 : 0.5 }]}
+            resizeMode="contain"
           />
         );
       case "MyGardenScreen":
@@ -120,5 +120,10 @@ const styles = StyleSheet.create({
     color: "#fff",
     fontSize: 10,
     fontWeight: "bold",
+  },
+  aiIcon: {
+    width: 26,
+    height: 26,
+    borderRadius: 13, // makes it circular
   },
 });

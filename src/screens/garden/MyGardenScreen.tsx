@@ -255,7 +255,7 @@ const MyGardenScreen: FC = () => {
       </View>
 
       <AppheaderText style={{ fontSize: s(30), margin: s(10) }}>
-        My Garden
+        My KalikaScan
       </AppheaderText>
 
       {/* Tabs */}

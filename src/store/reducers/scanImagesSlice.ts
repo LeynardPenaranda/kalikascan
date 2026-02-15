@@ -56,7 +56,7 @@ export const runPlantScan = createAsyncThunk(
       uid: string;
       imagesUri: string[];
       location: Location;
-      runId: string; // ✅ NEW
+      runId: string;
     },
     { rejectWithValue },
   ) => {
@@ -75,14 +75,19 @@ export const runPlantScan = createAsyncThunk(
         plantIdResponse,
       });
 
+      const summaryWithToken: PlantScanSummary = {
+        ...summary,
+        accessToken: plantIdResponse?.access_token ?? null,
+      };
+
       const firestoreId = await savePlantScan({
         uid: params.uid,
-        summary,
+        summary: summaryWithToken,
       });
 
       return {
         firestoreId,
-        summary,
+        summary: summaryWithToken,
         location: params.location,
         runId: params.runId,
       };

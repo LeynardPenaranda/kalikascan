@@ -39,6 +39,7 @@ import {
   query,
   type Unsubscribe,
 } from "firebase/firestore";
+import { AppColors } from "../../styles/colors";
 
 type Props = {
   visible: boolean;
@@ -980,6 +981,6 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: "#111",
+    backgroundColor: AppColors.button,
   },
 });

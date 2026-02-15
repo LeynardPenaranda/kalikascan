@@ -1,9 +1,26 @@
+export type ConfidenceLabel = "High" | "Medium" | "Low";
+
+export type ConfidenceInfo = {
+  value: number;
+  percent: number;
+  label: ConfidenceLabel;
+  color: string;
+  bg: string;
+  border: string;
+} | null;
+
 export type AuthStackParamList = {
   IntroScreen: undefined;
   SignInScreen: undefined;
   SignUpScreen: undefined;
   SecuredMainBottomTabs: undefined;
   AuthStack: undefined;
+  FlorinScreen: {
+    accessToken: string | null;
+    plantName?: string | null;
+    thumbnailUrl?: string | null;
+    confidence?: ConfidenceInfo;
+  };
 };
 export type NavigationStackParamList = {
   HomeScreen: undefined;

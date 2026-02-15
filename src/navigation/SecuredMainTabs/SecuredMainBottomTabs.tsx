@@ -1,9 +1,7 @@
 import React from "react";
 import { View } from "react-native";
 import { createBottomTabNavigator } from "@react-navigation/bottom-tabs";
-
 import HomeScreen from "../../screens/home/HomeScreen";
-
 import ChatbotScreen from "../../screens/chatbot/ChatbotScreen";
 import MapScreen from "../../screens/map/MapScreen";
 import CustomTabBar from "../../components/CustomTabBar";
@@ -28,23 +26,18 @@ export default function SecuredMainBottomTabs() {
         <Tab.Screen
           name="MapScreen"
           component={MapScreen}
-          options={{ title: "Map" }}
+          options={{ title: "Posts Map" }}
         />
         <Tab.Screen
           name="ChatbotScreen"
           component={ChatbotScreen}
-          options={{ title: "KaliBot" }}
+          options={{ title: "Ask Florin" }}
         />
         <Tab.Screen
           name="MyGardenScreen"
           component={MyGardenScreen}
-          options={{ title: "My Garden" }}
+          options={{ title: "My KalikaScan" }}
         />
-        {/* <Tab.Screen
-          name="ResultScreen"
-          component={ResultScreen}
-          options={{ title: "Results" }}
-        /> */}
       </Tab.Navigator>
 
       <FloatingCameraButton />

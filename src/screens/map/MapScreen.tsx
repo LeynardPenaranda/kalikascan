@@ -6,7 +6,7 @@ import {
   ActivityIndicator,
   TouchableOpacity,
 } from "react-native";
-import MapView, { Marker, Region } from "react-native-maps";
+import MapView, { Marker, PROVIDER_GOOGLE, Region } from "react-native-maps";
 import useLocation from "../../hooks/useLocation";
 import MapModal from "./MapModal";
 import PermissionFallback from "../../components/PermissionFallback";
@@ -197,6 +197,7 @@ const MapScreen: FC = () => {
           longitudeDelta: 0.01,
         }}
         onPress={() => setSelectedId(null)}
+        provider={PROVIDER_GOOGLE}
       >
         {mapScans.map((post, idx) => (
           <Marker

@@ -53,32 +53,28 @@ export type TopSuggestionSummary = {
   toxicity: string | null;
   best_watering: string | null;
 
-  // ✅ IMPORTANT: make this structured (not any)
+  // IMPORTANT: make this structured (not any)
   watering: WateringRangeSummary | null;
 
   edible_parts: any | null;
 
   image: string | null; // details.image.value
-  similar_images: SimilarImageSummary[]; // ✅ top suggestion similar images
+  similar_images: SimilarImageSummary[]; // top suggestion similar images
 };
 
 export type PlantScanSummary = {
   provider: "plantid";
   location: Location;
   imageUrls: string[];
-
   plantIdStatus: string | null;
   modelVersion: string | null;
-
   isPlant: IsPlantSummary;
-
-  // ✅ NEW root fields (so ResultScreen can do Plantsummary.probability + Plantsummary.watering)
+  // NEW root fields (so ResultScreen can do Plantsummary.probability + Plantsummary.watering)
   probability: number | null; // scan-level confidence (same as isPlant.probability)
   watering: WateringRangeSummary | null; // min/max per day
-
   topSuggestion: TopSuggestionSummary | null;
-
   createdAtLocal: number;
+  accessToken?: string | null;
 };
 
 function parseWateringRange(input: any): WateringRangeSummary | null {

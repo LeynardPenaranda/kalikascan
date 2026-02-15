@@ -6,4 +6,6 @@ export const AppColors = {
   BG: "#f4faf4",
   text: "#535252",
   inputBorder: "#B5AEAE",
+  sentMessage: "#69af40",
+  responseMessage: "#aabba1",
 };

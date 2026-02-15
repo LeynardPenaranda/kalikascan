@@ -1,3 +1,4 @@
+// ResultDetailsModal.tsx
 import React, { FC, useEffect, useMemo, useState } from "react";
 import {
   StyleSheet,
@@ -40,11 +41,29 @@ type Props = {
   scan: PlantScanDoc | null;
 };
 
+/**
+ * Consistent confidence:
+ * - Always derive confidence from TopSuggestion probability first
+ * - If missing, fallback to scan.isPlant.probability
+ * - If still missing, fallback to scan.probability (root scan-level)
+ * - Normalize values that might be 0..1 OR 0..100
+ */
+function normalizeProbability(raw: any): number | null {
+  if (typeof raw !== "number" || !Number.isFinite(raw)) return null;
+
+  // handle 85 -> 0.85 if a value is accidentally stored as percent
+  const normalized = raw > 1 ? raw / 100 : raw;
+
+  // clamp 0..1
+  return Math.max(0, Math.min(1, normalized));
+}
+
 const ResultDetailsModal: FC<Props> = ({ visible, onClose, scan }) => {
   const { showAlert } = useAlert();
 
   const plant = scan?.topSuggestion;
   const images = useMemo(() => scan?.imageUrls ?? [], [scan]);
+
   const [isWarningOpen, setIsWarningOpen] = useState(false);
   const [hasPosted, setHasPosted] = useState(false);
   const [checkingPosted, setCheckingPosted] = useState(false);
@@ -81,6 +100,7 @@ const ResultDetailsModal: FC<Props> = ({ visible, onClose, scan }) => {
       setHasPosted(false);
       setBarangay("");
       setPurok("");
+      setIsWarningOpen(false);
     }
   }, [visible]);
 
@@ -121,17 +141,21 @@ const ResultDetailsModal: FC<Props> = ({ visible, onClose, scan }) => {
     };
   };
 
-  //  CONFIDENCE
+  // CONSISTENT CONFIDENCE SOURCE (no random switching)
   const topProbability = useMemo(() => {
-    const p =
-      typeof (scan as any)?.probability === "number"
-        ? (scan as any).probability
-        : typeof plant?.probability === "number"
-          ? plant.probability
-          : null;
+    // 1) Top suggestion probability (best for "confidence of identification")
+    const fromTopSuggestion = normalizeProbability(plant?.probability);
 
-    return typeof p === "number" ? Math.max(0, Math.min(1, p)) : null;
-  }, [scan, plant?.probability]);
+    // 2) fallback: is_plant probability (scan-level "is plant" confidence)
+    const fromIsPlant = normalizeProbability(
+      (scan as any)?.isPlant?.probability,
+    );
+
+    // 3) fallback: root scan probability (you added this in PlantScanSummary)
+    const fromRoot = normalizeProbability((scan as any)?.probability);
+
+    return fromTopSuggestion ?? fromIsPlant ?? fromRoot ?? null;
+  }, [plant?.probability, scan]);
 
   const confidence = useMemo(
     () => getConfidence(topProbability),
@@ -145,20 +169,28 @@ const ResultDetailsModal: FC<Props> = ({ visible, onClose, scan }) => {
     return "Low confidence. Try scanning again with better lighting and multiple angles (leaves, bark, full shape). If you think it still looks correct, you can post it to the map so experts can validate it.";
   }, [confidence]);
 
-  //  WATERING min/max per day
+  // WATERING: use your new root watering first, then topSuggestion.watering
   const wateringRange = useMemo(() => {
+    const root = (scan as any)?.watering;
+    const top = (plant as any)?.watering;
+
     const min =
-      typeof (scan as any)?.watering?.min === "number"
-        ? (scan as any).watering.min
-        : null;
+      typeof root?.min === "number"
+        ? root.min
+        : typeof top?.min === "number"
+          ? top.min
+          : null;
+
     const max =
-      typeof (scan as any)?.watering?.max === "number"
-        ? (scan as any).watering.max
-        : null;
+      typeof root?.max === "number"
+        ? root.max
+        : typeof top?.max === "number"
+          ? top.max
+          : null;
 
     if (min === null && max === null) return null;
     return { min, max };
-  }, [scan]);
+  }, [scan, plant]);
 
   useEffect(() => {
     let alive = true;
@@ -458,7 +490,7 @@ const ResultDetailsModal: FC<Props> = ({ visible, onClose, scan }) => {
               items={
                 plant?.similar_images?.map((img) => ({
                   url: img.url,
-                  similarity: img.similarity, //  0..1 -> shown as %
+                  similarity: img.similarity,
                   citation: img.citation,
                   license_name: img.license_name,
                 })) || []
@@ -572,6 +604,7 @@ const ResultDetailsModal: FC<Props> = ({ visible, onClose, scan }) => {
                 <Pressable style={styles.captionCard} onPress={() => {}}>
                   <View style={styles.modalHeader}>
                     <Text style={styles.modalTitle}>Post to Map</Text>
+
                     {lowConfidenceMessage && (
                       <TouchableOpacity
                         style={{
@@ -588,6 +621,7 @@ const ResultDetailsModal: FC<Props> = ({ visible, onClose, scan }) => {
                         />
                       </TouchableOpacity>
                     )}
+
                     <TouchableOpacity
                       onPress={closePostModal}
                       disabled={posting}
@@ -600,7 +634,6 @@ const ResultDetailsModal: FC<Props> = ({ visible, onClose, scan }) => {
                     <ImageMapCarousel images={images} />
                   </View>
 
-                  {/* low confidence reminder inside modal too */}
                   {isWarningOpen && (
                     <View
                       style={[styles.lowConfidencePopUpBox, { marginTop: 0 }]}
@@ -763,7 +796,6 @@ const styles = StyleSheet.create({
     gap: 8,
   },
 
-  // NEW confidence badge
   confidenceBadge: {
     alignSelf: "center",
     flexDirection: "row",
@@ -801,7 +833,6 @@ const styles = StyleSheet.create({
   },
   waterText: { color: "#0f5132", fontFamily: "Poppins-Bold", fontSize: s(12) },
 
-  //  Low confidence helper message
   lowConfidencePopUpBox: {
     marginTop: s(10),
     marginHorizontal: s(10),
