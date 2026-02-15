@@ -1,5 +1,5 @@
 // screens/home/HomeScreen.tsx
-import React, { FC, useCallback, useMemo, useState } from "react";
+import React, { FC, useCallback, useMemo, useRef, useState } from "react";
 import {
   StyleSheet,
   View,
@@ -10,10 +10,12 @@ import {
   FlatList,
   ScrollView,
   ActivityIndicator,
+  Keyboard,
+  Pressable,
 } from "react-native";
 import { s, vs } from "react-native-size-matters";
 import { AppColors } from "../../styles/colors";
-import { AntDesign, FontAwesome, MaterialIcons } from "@expo/vector-icons";
+import { AntDesign, FontAwesome } from "@expo/vector-icons";
 import { useSelector } from "react-redux";
 import { RootState } from "../../store/store";
 import AppheaderText from "../../components/ui/AppheaderText";
@@ -23,8 +25,12 @@ import { NavigationStackParamList } from "../../types/navigation";
 
 import useLocation from "../../hooks/useLocation";
 
-//  your refactored hooks + utils
-import { getGreetingNow, computeDiscoveredCount } from "../../utils/homeHelper";
+// ✅ refactored utils
+import {
+  getGreetingNow,
+  getHeaderSubtitleNow,
+  computeDiscoveredCount,
+} from "../../utils/homeHelper";
 
 //  your refactored cards (separate files)
 import SectionHeader from "../../components/home-cards/SectionHeader";
@@ -49,21 +55,25 @@ const HomeScreen: FC = () => {
 
   const [search, setSearch] = useState("");
 
-  //  modal state (same pattern as MyGarden)
+  //  Proper ref type for RN TextInput
+  const inputRef = useRef<TextInput>(null);
+
+  //  modal state
   const [selectedScan, setSelectedScan] = useState<PlantScanHome | null>(null);
   const [detailsOpen, setDetailsOpen] = useState(false);
 
-  //  greeting (morning/afternoon/evening)
+  // ✅ greeting + subtitle (dynamic)
   const greeting = useMemo(() => getGreetingNow(), []);
+  const headerSubtitle = useMemo(() => getHeaderSubtitleNow(), []);
 
-  //  location (used only for nearby discoveries list - no map view)
+  //  location
   const { latitude, longitude } = useLocation();
 
-  //  recent scans (subcollection: users/{uid}/plant_scans)
+  //  recent scans
   const { scans: recentScans, loading: loadingScans } =
     useRecentPlantScans(uid);
 
-  //  nearby discoveries (collection: map_scans)
+  //  nearby discoveries
   const { items: nearbyItems, loading: loadingNearby } = useNearbyDiscoveries({
     latitude,
     longitude,
@@ -76,7 +86,7 @@ const HomeScreen: FC = () => {
     [recentScans],
   );
 
-  //  navigation
+  // navigation
   const goProfile = useCallback(
     () => navigation.navigate("ProfileScreen" as any),
     [navigation],
@@ -96,7 +106,7 @@ const HomeScreen: FC = () => {
     navigation.navigate("ChatbotScreen" as any);
   }, [navigation]);
 
-  //  open/close ResultDetailsModal
+  // modal open/close
   const openDetails = useCallback((scan: PlantScanHome) => {
     setSelectedScan(scan);
     setDetailsOpen(true);
@@ -107,7 +117,7 @@ const HomeScreen: FC = () => {
     setSelectedScan(null);
   }, []);
 
-  //  Last Identified cards open modal (NOT navigate)
+  // list item
   const renderRecent = useCallback(
     ({ item }: { item: PlantScanHome }) => (
       <RecentPlantCard
@@ -121,6 +131,35 @@ const HomeScreen: FC = () => {
 
   const firstName = displayName?.trim().split(/\s+/)[0];
 
+  //  prevent double navigation
+  const searchingRef = useRef(false);
+
+  const triggerSearch = useCallback(() => {
+    const q = search.trim();
+
+    if (!q) {
+      // if empty, just focus input
+      inputRef.current?.focus();
+      return;
+    }
+
+    if (searchingRef.current) return;
+    searchingRef.current = true;
+
+    Keyboard.dismiss();
+
+    navigation.navigate("PlantSearchResultsScreen" as any, {
+      initialQuery: q,
+    });
+
+    //  clear text after search
+    setSearch("");
+
+    setTimeout(() => {
+      searchingRef.current = false;
+    }, 350);
+  }, [navigation, search]);
+
   return (
     <View style={styles.container}>
       {/* Header */}
@@ -130,9 +169,8 @@ const HomeScreen: FC = () => {
             {greeting.label}, {firstName || "there"} {greeting.emoji}
           </AppheaderText>
 
-          <AppText style={{ color: "white" }}>
-            Ready to identify a plant today?
-          </AppText>
+          {/* ✅ dynamic subtitle */}
+          <AppText style={{ color: "white" }}>{headerSubtitle}</AppText>
         </View>
 
         <TouchableOpacity onPress={goProfile}>
@@ -150,24 +188,41 @@ const HomeScreen: FC = () => {
       </View>
 
       {/* Search input (KEEP DESIGN EXACTLY) */}
-      <View style={styles.inputContainer}>
+      {/*  Wrap to ensure taps focus the input */}
+      <Pressable
+        style={styles.inputContainer}
+        onPress={() => inputRef.current?.focus()}
+      >
         <TextInput
+          //  FIX: callback ref must return void
+          ref={(r) => {
+            inputRef.current = r;
+          }}
           style={styles.input}
           placeholder="Search a Plant"
           value={search}
           onChangeText={setSearch}
+          returnKeyType="search"
+          onSubmitEditing={triggerSearch}
+          //  FIX: blurOnSubmit deprecated -> use submitBehavior
+          submitBehavior="blurAndSubmit"
         />
-        <FontAwesome
-          name="search"
-          size={20}
-          color="gray"
+
+        {/*  Icon pressable but not blocking input */}
+        <View
+          pointerEvents="box-none"
           style={{ position: "absolute", top: s(-10), left: s(35) }}
-        />
-      </View>
+        >
+          <Pressable onPress={triggerSearch} hitSlop={12}>
+            <FontAwesome name="search" size={20} color="gray" />
+          </Pressable>
+        </View>
+      </Pressable>
 
       <ScrollView
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
       >
         <View
           style={{ width: "100%", height: vs(40), paddingHorizontal: s(20) }}
@@ -190,7 +245,6 @@ const HomeScreen: FC = () => {
           </TouchableOpacity>
         </View>
 
-        {/*  No history screen: remove "See all" + onPressAction */}
         <SectionHeader title="Last Identified" styles={styles} />
 
         {loadingScans ? (
@@ -224,10 +278,8 @@ const HomeScreen: FC = () => {
           />
         )}
 
-        {/* Chat Now -> Chatbot TAB */}
         <FlorinCard onPressChat={goChatbotTab} styles={styles} />
 
-        {/* Nearby Discoveries */}
         <NearbyCard
           items={nearbyItems}
           loading={loadingNearby}
@@ -235,7 +287,6 @@ const HomeScreen: FC = () => {
           styles={styles}
         />
 
-        {/* My Garden */}
         <MyGardenCard
           discoveredCount={discoveredCount}
           onPressCollection={goGarden}
@@ -243,11 +294,10 @@ const HomeScreen: FC = () => {
         />
       </ScrollView>
 
-      {/*  Put modal once (outside ScrollView is ok too) */}
       <ResultDetailsModal
         visible={detailsOpen}
         onClose={closeDetails}
-        scan={selectedScan as any} // keep as any if your modal expects PlantScanDoc
+        scan={selectedScan as any}
       />
     </View>
   );
@@ -304,10 +354,9 @@ const styles = StyleSheet.create({
     borderColor: "#C8E6C9",
   },
 
-  // fixed scroll spacing
   scrollContent: {
-    paddingTop: vs(48), // cards won't sit under the absolute input
-    paddingBottom: vs(120), // room for FloatingCameraButton / bottom tabs
+    paddingTop: vs(48),
+    paddingBottom: vs(120),
   },
 
   sectionRow: {
@@ -328,7 +377,6 @@ const styles = StyleSheet.create({
     color: AppColors.button,
   },
 
-  // Horizontal scan cards
   hCard: {
     width: s(260),
     height: vs(90),
@@ -391,7 +439,6 @@ const styles = StyleSheet.create({
     color: "#6E6E6E",
   },
 
-  // Full width cards
   fullCard: {
     marginTop: vs(14),
     marginHorizontal: s(16),
@@ -427,7 +474,6 @@ const styles = StyleSheet.create({
     color: "#1B1B1B",
   },
 
-  // Florin
   florinTop: {
     flexDirection: "row",
     alignItems: "center",

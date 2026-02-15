@@ -1,10 +1,41 @@
+// utils/homeHelper.ts
 import { PlantScanHome } from "../types/home";
 
-export function getGreetingNow() {
-  const h = new Date().getHours();
-  if (h >= 5 && h < 12) return { label: "Good morning", emoji: "🌤️" };
-  if (h >= 12 && h < 17) return { label: "Good afternoon", emoji: "☀️" };
-  return { label: "Good evening", emoji: "🌙" };
+export type DayPeriod = "morning" | "afternoon" | "evening" | "night";
+
+export function getDayPeriodNow(date = new Date()): DayPeriod {
+  const h = date.getHours();
+  if (h >= 5 && h < 12) return "morning";
+  if (h >= 12 && h < 17) return "afternoon";
+  if (h >= 17 && h < 21) return "evening";
+  return "night";
+}
+
+export function getGreetingNow(date = new Date()) {
+  const period = getDayPeriodNow(date);
+  if (period === "morning") return { label: "Good morning", emoji: "🌤️" };
+  if (period === "afternoon") return { label: "Good afternoon", emoji: "☀️" };
+  // evening + night -> keep your greeting simple
+  return { label: "Good evening", emoji: "🌅" };
+}
+
+export function getHeaderSubtitleNow(date = new Date()) {
+  const period = getDayPeriodNow(date);
+
+  switch (period) {
+    case "morning":
+      return "Ready to scan this morning? Try natural light near a window ☀️";
+
+    case "afternoon":
+      return "Ready to scan this afternoon? Keep the plant steady for a sharper shot 📸";
+
+    case "evening":
+      return "Perfect time before sunset — try scanning your plant now 🌅";
+
+    case "night":
+    default:
+      return "Scanning at night? Turn on a bright light for best results 💡";
+  }
 }
 
 export function isValidCoord(lat: any, lng: any) {

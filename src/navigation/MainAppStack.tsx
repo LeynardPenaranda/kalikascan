@@ -8,6 +8,7 @@ import { auth } from "../config/firebase";
 import ResultScreen from "../components/camera/ResultScreen";
 import ProfileScreen from "../screens/profile/ProfileScreen";
 import FlorinScreen from "../screens/chatbot/FlorinScreen";
+import PlantSearchResultsScreen from "../screens/home/PlantSearchResultsScreen";
 
 const Stack = createStackNavigator();
 
@@ -37,6 +38,10 @@ export default function MainAppStack() {
           <Stack.Screen name="ResultScreen" component={ResultScreen} />
           <Stack.Screen name="ProfileScreen" component={ProfileScreen} />
           <Stack.Screen name="FlorinScreen" component={FlorinScreen} />
+          <Stack.Screen
+            name="PlantSearchResultsScreen"
+            component={PlantSearchResultsScreen}
+          />
         </>
       ) : (
         <Stack.Screen name="AuthStack" component={AuthStack} />

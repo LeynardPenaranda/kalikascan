@@ -21,6 +21,9 @@ export type AuthStackParamList = {
     thumbnailUrl?: string | null;
     confidence?: ConfidenceInfo;
   };
+  PlantSearchResultsScreen: {
+    initialQuery?: string;
+  };
 };
 export type NavigationStackParamList = {
   HomeScreen: undefined;
