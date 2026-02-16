@@ -6,12 +6,15 @@ import { s } from "react-native-size-matters";
 interface Props {
   style?: StyleProp<TextStyle>;
   children: ReactNode;
+  numberOfLines?: number;
 }
 
-const AppheaderText: FC<Props> = ({ style, children }) => {
+const AppheaderText: FC<Props> = ({ style, children, numberOfLines }) => {
   return (
     <View style={styles.container}>
-      <Text style={[styles.text, style]}>{children}</Text>
+      <Text style={[styles.text, style]} numberOfLines={numberOfLines}>
+        {children}
+      </Text>
     </View>
   );
 };

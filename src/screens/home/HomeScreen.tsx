@@ -1,4 +1,3 @@
-// screens/home/HomeScreen.tsx
 import React, {
   FC,
   useCallback,
@@ -108,6 +107,72 @@ const getConfidence = (p?: number | null) => {
   };
 };
 
+// ---------------------------
+// ✅ HOME HEALTH LABEL HELPERS (same behavior as MyGarden)
+// ---------------------------
+function getDiseaseSuggestions(doc: HealthAssessmentDoc): any[] {
+  const res = (doc as any)?.response?.result;
+  const suggestions = res?.disease?.suggestions;
+  return Array.isArray(suggestions) ? suggestions : [];
+}
+
+function getTopDiseaseName(doc: HealthAssessmentDoc): string | null {
+  const suggestions = getDiseaseSuggestions(doc);
+  const first = suggestions[0];
+
+  const name =
+    first?.details?.local_name ??
+    first?.name ??
+    (doc as any)?.topDisease?.details?.local_name ??
+    (doc as any)?.topDisease?.name ??
+    null;
+
+  return typeof name === "string" && name.trim().length > 0
+    ? name.trim()
+    : null;
+}
+
+/**
+ * Accuracy (same as your modal/result logic):
+ * - Healthy => use isHealthyProbability
+ * - Unhealthy => topDisease.probability
+ * - Else => isPlantProbability
+ */
+function getHealthAccuracyProb(doc: HealthAssessmentDoc): number | null {
+  if (doc.isHealthyBinary === true) {
+    return normalizeProbability(doc.isHealthyProbability);
+  }
+  if (doc.isHealthyBinary === false) {
+    return normalizeProbability(doc.topDisease?.probability);
+  }
+  return normalizeProbability(doc.isPlantProbability);
+}
+
+/**
+ * Dynamic grammar:
+ * - Healthy -> "Healthy"
+ * - 1 disease -> "Disease: <name>"
+ * - 2+ diseases -> "Diseases: <name>"
+ */
+function getHealthCardLabel(doc: HealthAssessmentDoc) {
+  if (doc.isHealthyBinary === true) {
+    return { text: "Healthy", tone: "healthy" as const };
+  }
+
+  const suggestions = getDiseaseSuggestions(doc);
+  // If API gave suggestions, use that count; else fall back to topDisease existence as 1.
+  const count =
+    suggestions.length > 0 ? suggestions.length : doc.topDisease ? 1 : 0;
+
+  const prefix = count <= 1 ? "Disease" : "Diseases";
+  const topName = getTopDiseaseName(doc);
+
+  return {
+    text: `${prefix}: ${topName ?? "Unknown"}`,
+    tone: "disease" as const,
+  };
+}
+
 const HomeScreen: FC = () => {
   const navigation = useNavigation<NavigationProp<NavigationStackParamList>>();
 
@@ -127,7 +192,7 @@ const HomeScreen: FC = () => {
   const [detailsOpen, setDetailsOpen] = useState(false);
 
   // ---------------------------
-  // ✅ HEALTH DETAILS MODAL STATE (NEW)
+  // ✅ HEALTH DETAILS MODAL STATE
   // ---------------------------
   const [selectedHealth, setSelectedHealth] =
     useState<HealthAssessmentDoc | null>(null);
@@ -220,7 +285,7 @@ const HomeScreen: FC = () => {
   }, []);
 
   // ---------------------------
-  // ✅ MODAL OPEN/CLOSE (HEALTH) — LIKE MY GARDEN
+  // ✅ MODAL OPEN/CLOSE (HEALTH)
   // ---------------------------
   const openHealthDetails = useCallback((doc: HealthAssessmentDoc) => {
     setSelectedHealth(doc);
@@ -274,34 +339,23 @@ const HomeScreen: FC = () => {
   }, [navigation, search]);
 
   // ---------------------------
-  // HEALTH CARD RENDERER
-  // ✅ FIX: OPEN MODAL INSTEAD OF NAVIGATION
+  // ✅ HEALTH CARD RENDERER (UPDATED)
+  // - shows pill label (Disease/Diseases/Healthy)
+  // - confidence badge percent-only
   // ---------------------------
   const renderHealth = useCallback(
     ({ item }: { item: HealthAssessmentDoc }) => {
-      const isHealthy = item.isHealthyBinary === true;
-
-      // accuracy source (same logic you used):
-      const accuracyProb =
-        item.isHealthyBinary === true
-          ? normalizeProbability(item.isHealthyProbability)
-          : item.isHealthyBinary === false
-            ? normalizeProbability(item.topDisease?.probability)
-            : normalizeProbability(item.isPlantProbability);
-
+      const accuracyProb = getHealthAccuracyProb(item);
       const confidence = getConfidence(accuracyProb);
 
-      const subtitle =
-        item.topDisease?.details?.local_name ||
-        item.topDisease?.name ||
-        (isHealthy ? "No major disease signals" : "Possible disease detected");
+      const label = getHealthCardLabel(item);
 
       const thumb = item.imageUrls?.[0];
 
       return (
         <TouchableOpacity
           activeOpacity={0.85}
-          onPress={() => openHealthDetails(item)} // ✅ OPEN MODAL
+          onPress={() => openHealthDetails(item)}
           style={styles.hCard}
         >
           <View style={styles.hCardImageWrap}>
@@ -320,10 +374,25 @@ const HomeScreen: FC = () => {
           </View>
 
           <View style={styles.hCardInfo}>
-            <Text style={styles.hCardSub} numberOfLines={2}>
-              {subtitle}
-            </Text>
+            {/* ✅ This replaces the old subtitle text */}
+            <View
+              style={[
+                styles.diseasePill,
+                label.tone === "healthy" && styles.diseasePillHealthy,
+              ]}
+            >
+              <Text
+                style={[
+                  styles.diseasePillText,
+                  label.tone === "healthy" && styles.diseasePillTextHealthy,
+                ]}
+                numberOfLines={1}
+              >
+                {label.text}
+              </Text>
+            </View>
 
+            {/* ✅ percent-only confidence badge */}
             {confidence && (
               <View
                 style={[
@@ -336,7 +405,7 @@ const HomeScreen: FC = () => {
                 ]}
               >
                 <Text style={[styles.confText, { color: confidence.color }]}>
-                  {confidence.label} • {confidence.percent}%
+                  {confidence.percent}%
                 </Text>
               </View>
             )}
@@ -520,7 +589,7 @@ const HomeScreen: FC = () => {
         scan={selectedScan as any}
       />
 
-      {/* ✅ HEALTH MODAL (NOW WORKS LIKE MY GARDEN) */}
+      {/* HEALTH MODAL */}
       <HealthAssessmentDetailsModal
         visible={healthDetailsOpen}
         onClose={closeHealthDetails}
@@ -533,7 +602,7 @@ const HomeScreen: FC = () => {
 export default HomeScreen;
 
 // -----------------------------
-// Styles (UNCHANGED)
+// Styles (UNCHANGED except added disease pill styles)
 // -----------------------------
 const styles = StyleSheet.create({
   container: {
@@ -634,15 +703,29 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     gap: vs(6),
   },
-  hCardTitle: {
-    fontFamily: "Poppins-SemiBold",
-    fontSize: s(13),
-    color: "#1B1B1B",
+
+  // ✅ pill styles (added)
+  diseasePill: {
+    alignSelf: "flex-start",
+    maxWidth: "100%",
+    paddingHorizontal: s(10),
+    paddingVertical: vs(4),
+    borderRadius: 999,
+    backgroundColor: "#F3F4F6",
+    borderWidth: 1,
+    borderColor: "#E5E7EB",
   },
-  hCardSub: {
-    fontFamily: "Poppins-Regular",
-    fontSize: s(15),
-    color: "#6E6E6E",
+  diseasePillText: {
+    fontFamily: "Poppins-Bold",
+    fontSize: s(11),
+    color: "#374151",
+  },
+  diseasePillHealthy: {
+    backgroundColor: "#E8F5E9",
+    borderColor: "#C8E6C9",
+  },
+  diseasePillTextHealthy: {
+    color: "#2E7D32",
   },
 
   confBadge: {

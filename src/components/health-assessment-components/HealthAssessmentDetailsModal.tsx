@@ -151,7 +151,9 @@ const DiseaseCard: FC<{ d: PlantIdDiseaseSuggestion; index: number }> = ({
 
       {(d.similar_images?.length ?? 0) > 0 && (
         <View style={{ marginTop: s(10) }}>
-          <AppText style={styles.sectionLabel}>Similar images</AppText>
+          <AppText style={styles.sectionLabel}>
+            Similar cases (same suspected disease)
+          </AppText>
           <SimilarImagesCarousel
             items={
               d.similar_images?.map((img) => ({

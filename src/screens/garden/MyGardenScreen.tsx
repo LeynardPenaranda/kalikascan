@@ -1,4 +1,3 @@
-// screens/garden/MyGardenScreen.tsx
 import { FC, useCallback, useEffect, useMemo, useState } from "react";
 import {
   StyleSheet,
@@ -61,7 +60,7 @@ function normalizeProbability(raw: any): number | null {
 }
 
 /**
- * SAME thresholds + colors (used for PLANT confidence)
+ * SAME thresholds + colors (used for pill)
  */
 const getConfidence = (p?: number | null) => {
   if (typeof p !== "number") return null;
@@ -73,7 +72,6 @@ const getConfidence = (p?: number | null) => {
     return {
       value: clamped,
       percent,
-      label: "High" as const,
       color: "#2E7D32",
       bg: "#E8F5E9",
       border: "#C8E6C9",
@@ -83,7 +81,6 @@ const getConfidence = (p?: number | null) => {
     return {
       value: clamped,
       percent,
-      label: "Medium" as const,
       color: "#F9A825",
       bg: "#FFF8E1",
       border: "#FFECB3",
@@ -92,7 +89,6 @@ const getConfidence = (p?: number | null) => {
   return {
     value: clamped,
     percent,
-    label: "Low" as const,
     color: "#C62828",
     bg: "#FFEBEE",
     border: "#FFCDD2",
@@ -100,53 +96,109 @@ const getConfidence = (p?: number | null) => {
 };
 
 /**
- * Health badge: Healthy / Needs Attention
+ * Extract HEALTH confidence SAME LOGIC as HealthAssessment modal/result:
+ * - if healthy => use is_healthy.probability
+ * - if unhealthy => use top disease probability
+ * - else fallback is_plant.probability
  */
-const getHealthBadge = (doc: HealthAssessmentDoc) => {
-  // prefer is_healthy probability if available
-  const pHealthy =
-    normalizeProbability(
-      (doc as any)?.response?.result?.is_healthy?.probability,
-    ) ?? normalizeProbability((doc as any)?.probability);
+function getHealthConfidenceProb(doc: HealthAssessmentDoc): number | null {
+  const res = (doc as any)?.response?.result;
 
-  const binary =
-    typeof (doc as any)?.response?.result?.is_healthy?.binary === "boolean"
-      ? (doc as any).response.result.is_healthy.binary
-      : null;
+  const isHealthyBinary =
+    typeof res?.is_healthy?.binary === "boolean" ? res.is_healthy.binary : null;
 
-  // decide label
-  const isHealthy =
-    binary !== null
-      ? binary
-      : typeof pHealthy === "number"
-        ? pHealthy >= 0.6
-        : null;
-
-  const percent =
-    typeof pHealthy === "number" ? Math.round(pHealthy * 100) : null;
-
-  if (isHealthy === true) {
-    return {
-      label: "Healthy",
-      percent,
-      color: "#2E7D32",
-      bg: "#E8F5E9",
-      border: "#C8E6C9",
-    };
+  if (isHealthyBinary === true) {
+    return normalizeProbability(res?.is_healthy?.probability);
   }
 
-  if (isHealthy === false) {
-    return {
-      label: "Needs Attention",
-      percent,
-      color: "#C62828",
-      bg: "#FFEBEE",
-      border: "#FFCDD2",
-    };
+  if (isHealthyBinary === false) {
+    const topDiseaseProb = normalizeProbability(
+      res?.disease?.suggestions?.[0]?.probability ??
+        (doc as any)?.topDisease?.probability,
+    );
+    return topDiseaseProb;
   }
 
-  return null;
-};
+  const isPlantProb =
+    normalizeProbability(res?.is_plant?.probability) ??
+    normalizeProbability((doc as any)?.isPlantProbability) ??
+    normalizeProbability((doc as any)?.probability);
+
+  return isPlantProb;
+}
+
+/**
+ * Health badge (percent only, color based on confidence)
+ */
+function getHealthConfidenceBadge(doc: HealthAssessmentDoc) {
+  const p = getHealthConfidenceProb(doc);
+  const conf = getConfidence(p);
+  if (!conf) return null;
+
+  return {
+    percent: conf.percent,
+    color: conf.color,
+    bg: conf.bg,
+    border: conf.border,
+  };
+}
+
+/**
+ * Get disease suggestions array (best effort)
+ */
+function getDiseaseSuggestions(doc: HealthAssessmentDoc): any[] {
+  const res = (doc as any)?.response?.result;
+  const suggestions = res?.disease?.suggestions;
+  return Array.isArray(suggestions) ? suggestions : [];
+}
+
+/**
+ * Get top disease name (best effort)
+ */
+function getTopDiseaseName(doc: HealthAssessmentDoc): string | null {
+  const suggestions = getDiseaseSuggestions(doc);
+
+  const first = suggestions[0];
+  const name =
+    first?.details?.local_name ??
+    first?.name ??
+    (doc as any)?.topDisease?.details?.local_name ??
+    (doc as any)?.topDisease?.name ??
+    null;
+
+  return typeof name === "string" && name.trim().length > 0
+    ? name.trim()
+    : null;
+}
+
+/**
+ * Dynamic grammar:
+ * - If 1 suggestion -> "Disease: <name>"
+ * - If 2+ -> "Diseases: <name>"
+ *
+ * Healthy stays "Healthy"
+ */
+function getHealthCardLabel(doc: HealthAssessmentDoc) {
+  const res = (doc as any)?.response?.result;
+
+  const isHealthyBinary =
+    typeof res?.is_healthy?.binary === "boolean" ? res.is_healthy.binary : null;
+
+  if (isHealthyBinary === true) {
+    return { text: "Healthy", tone: "healthy" as const };
+  }
+
+  const suggestions = getDiseaseSuggestions(doc);
+  const count = suggestions.length;
+
+  const prefix = count <= 1 ? "Disease" : "Diseases";
+  const topName = getTopDiseaseName(doc);
+
+  return {
+    text: `${prefix}: ${topName ?? "Unknown"}`,
+    tone: "disease" as const,
+  };
+}
 
 const MyGardenScreen: FC = () => {
   const navigation = useNavigation<NavigationProp<NavigationStackParamList>>();
@@ -160,7 +212,7 @@ const MyGardenScreen: FC = () => {
   const [selectedScan, setSelectedScan] = useState<PlantScanDoc | null>(null);
   const [detailsOpen, setDetailsOpen] = useState(false);
 
-  // ✅ NEW: HEALTH modal
+  // ----- HEALTH modal -----
   const [healthDetailsOpen, setHealthDetailsOpen] = useState(false);
   const [selectedHealth, setSelectedHealth] =
     useState<HealthAssessmentDoc | null>(null);
@@ -197,7 +249,6 @@ const MyGardenScreen: FC = () => {
     setSelectedScan(null);
   };
 
-  // ✅ NEW: open/close health modal
   const openHealthDetails = (doc: HealthAssessmentDoc) => {
     setSelectedHealth(doc);
     setHealthDetailsOpen(true);
@@ -349,7 +400,6 @@ const MyGardenScreen: FC = () => {
           prev.filter((x) => x.id !== healthToDelete.id),
         );
 
-        // if user deleted currently opened health doc, close modal
         if (selectedHealth?.id === healthToDelete.id) closeHealthDetails();
 
         showAlert({
@@ -426,7 +476,7 @@ const MyGardenScreen: FC = () => {
         My KalikaScan
       </AppheaderText>
 
-      {/* Mode switch: Plants | Health */}
+      {/* Mode switch */}
       <View style={styles.modeTabs}>
         <TouchableOpacity
           style={[styles.modeBtn, mode === "plants" && styles.modeBtnActive]}
@@ -459,7 +509,7 @@ const MyGardenScreen: FC = () => {
         </TouchableOpacity>
       </View>
 
-      {/* Tabs (only for plants) */}
+      {/* Tabs (plants only) */}
       {mode === "plants" && (
         <View style={styles.tabs}>
           <TouchableOpacity
@@ -534,6 +584,7 @@ const MyGardenScreen: FC = () => {
                   onPress={() => openDetails(scan)}
                   style={styles.cardContainer}
                 >
+                  {/* Plants: percent-only badge */}
                   {confidence && (
                     <View
                       style={[
@@ -546,16 +597,7 @@ const MyGardenScreen: FC = () => {
                     >
                       <Text
                         style={[
-                          styles.confidenceLabel,
-                          { color: confidence.color },
-                        ]}
-                      >
-                        {confidence.label}
-                      </Text>
-                      <View style={styles.confidenceDivider} />
-                      <Text
-                        style={[
-                          styles.confidencePercent,
+                          styles.confidencePercentOnly,
                           { color: confidence.color },
                         ]}
                       >
@@ -642,7 +684,9 @@ const MyGardenScreen: FC = () => {
             contentContainerStyle={styles.list}
             renderItem={({ item }) => {
               const isDeleting = deletingKey === item.id;
-              const badge = getHealthBadge(item);
+
+              const badge = getHealthConfidenceBadge(item);
+              const label = getHealthCardLabel(item);
 
               const title =
                 (item as any)?.title ??
@@ -658,10 +702,10 @@ const MyGardenScreen: FC = () => {
               return (
                 <TouchableOpacity
                   activeOpacity={0.85}
-                  // ✅ FIX: open modal instead of navigation
                   onPress={() => openHealthDetails(item)}
                   style={styles.cardContainer}
                 >
+                  {/* Health: percent-only badge (accurate like modal) */}
                   {badge && (
                     <View
                       style={[
@@ -673,24 +717,13 @@ const MyGardenScreen: FC = () => {
                       ]}
                     >
                       <Text
-                        style={[styles.confidenceLabel, { color: badge.color }]}
+                        style={[
+                          styles.confidencePercentOnly,
+                          { color: badge.color },
+                        ]}
                       >
-                        {badge.label}
+                        {badge.percent}%
                       </Text>
-
-                      {typeof badge.percent === "number" && (
-                        <>
-                          <View style={styles.confidenceDivider} />
-                          <Text
-                            style={[
-                              styles.confidencePercent,
-                              { color: badge.color },
-                            ]}
-                          >
-                            {badge.percent}%
-                          </Text>
-                        </>
-                      )}
                     </View>
                   )}
 
@@ -730,10 +763,25 @@ const MyGardenScreen: FC = () => {
                     )}
                   </View>
 
-                  <View style={{ padding: 8, overflow: "hidden" }}>
-                    <AppheaderText style={styles.cardTitle}>
-                      {title}
-                    </AppheaderText>
+                  <View style={styles.healthMeta}>
+                    {/* Dynamic grammar: Disease vs Diseases */}
+                    <View
+                      style={[
+                        styles.diseasePill,
+                        label.tone === "healthy" && styles.diseasePillHealthy,
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.diseasePillText,
+                          label.tone === "healthy" &&
+                            styles.diseasePillTextHealthy,
+                        ]}
+                        numberOfLines={1}
+                      >
+                        {label.text}
+                      </Text>
+                    </View>
                   </View>
                 </TouchableOpacity>
               );
@@ -752,21 +800,18 @@ const MyGardenScreen: FC = () => {
           />
         )}
 
-        {/* Plant details modal only (for plant scans) */}
+        {/* Plant details modal */}
         <ResultDetailsModal
           visible={detailsOpen}
           onClose={closeDetails}
           scan={selectedScan}
         />
 
-        {/* Health assessment details modal */}
+        {/* Health details modal */}
         <HealthAssessmentDetailsModal
           visible={healthDetailsOpen}
           onClose={closeHealthDetails}
-          doc={selectedHealth} // we already have the doc, no need to refetch
-          // (optional) you can also pass uid+scanId, but not needed here
-          // uid={uid}
-          // scanId={selectedHealth?.id ?? null}
+          doc={selectedHealth}
         />
 
         <ConfirmDeleteModal
@@ -894,7 +939,7 @@ const styles = StyleSheet.create({
     flex: 1,
     borderWidth: 1,
     borderColor: "#C8E6C9",
-    height: vs(150),
+    height: vs(170),
     borderRadius: vs(12),
     overflow: "hidden",
     backgroundColor: "white",
@@ -911,19 +956,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: s(10),
     paddingVertical: vs(4),
     borderRadius: 999,
-    gap: 8,
     borderWidth: 1,
   },
-  confidenceLabel: {
-    fontFamily: "Poppins-Bold",
-    fontSize: s(11),
-  },
-  confidenceDivider: {
-    width: 1,
-    height: 12,
-    backgroundColor: "#00000022",
-  },
-  confidencePercent: {
+  confidencePercentOnly: {
     fontFamily: "Poppins-Bold",
     fontSize: s(11),
   },
@@ -944,7 +979,38 @@ const styles = StyleSheet.create({
   imageWrapper: { width: "100%", height: "70%" },
   cardImage: { width: "100%", height: "100%" },
 
-  cardTitle: { fontSize: s(16), textAlign: "center" },
+  cardTitle: { fontSize: s(14), textAlign: "center" },
+
+  healthMeta: {
+    paddingHorizontal: s(8),
+    paddingTop: s(6),
+    gap: s(6),
+    alignItems: "center",
+    justifyContent: "center",
+  },
+
+  diseasePill: {
+    maxWidth: "95%",
+    paddingHorizontal: s(10),
+    paddingVertical: vs(3),
+    borderRadius: 999,
+    backgroundColor: "#F3F4F6",
+    borderWidth: 1,
+    borderColor: "#E5E7EB",
+  },
+  diseasePillText: {
+    fontFamily: "Poppins-Bold",
+    fontSize: s(10),
+    color: "#374151",
+  },
+
+  diseasePillHealthy: {
+    backgroundColor: "#E8F5E9",
+    borderColor: "#C8E6C9",
+  },
+  diseasePillTextHealthy: {
+    color: "#2E7D32",
+  },
 
   emptyBox: { padding: s(18), alignItems: "center" },
   emptyTitle: {
