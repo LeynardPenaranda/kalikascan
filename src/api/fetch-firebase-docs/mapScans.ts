@@ -15,6 +15,7 @@ import {
   getDoc,
   where,
   deleteDoc,
+  writeBatch,
 } from "firebase/firestore";
 import type { PlantScanSummary } from "../../utils/plantIdSummary";
 import { getReadableLocation } from "../../utils/getReadableLocation";
@@ -547,4 +548,102 @@ export async function deleteMapScanByUniquePostKey(params: {
   );
 
   return { status: "DELETED" as const, deleted: snap.size };
+}
+
+export async function updateUserPhotoInMapScans(params: {
+  uid: string;
+  newPhotoURL: string;
+}) {
+  const { uid, newPhotoURL } = params;
+
+  const col = collection(db, "map_scans");
+  const q = query(col, where("uid", "==", uid));
+
+  const snap = await getDocs(q);
+  if (snap.empty) return { updated: 0 };
+
+  // batch writes (500 limit per batch)
+  let updated = 0;
+  let batch = writeBatch(db);
+  let opCount = 0;
+
+  for (const d of snap.docs) {
+    batch.update(d.ref, {
+      "userSnapshot.photoURL": newPhotoURL,
+    });
+    updated++;
+    opCount++;
+
+    if (opCount >= 450) {
+      await batch.commit();
+      batch = writeBatch(db);
+      opCount = 0;
+    }
+  }
+
+  if (opCount > 0) await batch.commit();
+
+  return { updated };
+}
+
+export async function updateExpertPhotoInMapScans(params: {
+  uid: string;
+  newPhotoURL: string;
+}) {
+  const { uid, newPhotoURL } = params;
+
+  const col = collection(db, "map_scans");
+  const q = query(col, limit(200)); // or higher, but you already fetch 200
+
+  const snap = await getDocs(q);
+  if (snap.empty) return { updated: 0 };
+
+  let updated = 0;
+  let batch = writeBatch(db);
+  let opCount = 0;
+
+  for (const docSnap of snap.docs) {
+    const data = docSnap.data() as any;
+
+    const validated: any[] = data.expertValidatedBy ?? [];
+    const invalidated: any[] = data.invalidatedByExpert ?? [];
+
+    let changed = false;
+
+    const nextValidated = validated.map((x) => {
+      if (x?.uid === uid && x.photoURL !== newPhotoURL) {
+        changed = true;
+        return { ...x, photoURL: newPhotoURL };
+      }
+      return x;
+    });
+
+    const nextInvalidated = invalidated.map((x) => {
+      if (x?.uid === uid && x.photoURL !== newPhotoURL) {
+        changed = true;
+        return { ...x, photoURL: newPhotoURL };
+      }
+      return x;
+    });
+
+    if (!changed) continue;
+
+    batch.update(docSnap.ref, {
+      expertValidatedBy: nextValidated,
+      invalidatedByExpert: nextInvalidated,
+    });
+
+    updated++;
+    opCount++;
+
+    if (opCount >= 450) {
+      await batch.commit();
+      batch = writeBatch(db);
+      opCount = 0;
+    }
+  }
+
+  if (opCount > 0) await batch.commit();
+
+  return { updated };
 }

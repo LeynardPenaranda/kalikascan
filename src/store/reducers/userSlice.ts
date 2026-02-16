@@ -20,6 +20,18 @@ const initialState: UserState = {
   role: null,
 };
 
+// ✅ helper so single-field updates also persist
+async function persistUserData(partial: Partial<UserState>) {
+  try {
+    const raw = await AsyncStorage.getItem("userData");
+    const current = raw ? (JSON.parse(raw) as Partial<UserState>) : {};
+    const next = { ...current, ...partial };
+    await AsyncStorage.setItem("userData", JSON.stringify(next));
+  } catch (e) {
+    console.log("persistUserData error:", e);
+  }
+}
+
 const userSlice = createSlice({
   name: "userData",
   initialState,
@@ -32,9 +44,9 @@ const userSlice = createSlice({
       state.creationTime = action.payload.creationTime;
       state.role = action.payload.role;
 
-      // Persist to local storage
       AsyncStorage.setItem("userData", JSON.stringify(action.payload));
     },
+
     clearUserData: (state) => {
       state.uid = null;
       state.email = null;
@@ -45,8 +57,20 @@ const userSlice = createSlice({
 
       AsyncStorage.removeItem("userData");
     },
+
+    setImageUrl: (state, action: PayloadAction<string | null>) => {
+      state.imageUrl = action.payload ?? null;
+      persistUserData({ imageUrl: action.payload ?? null });
+    },
+
+    setDisplayName: (state, action: PayloadAction<string | null>) => {
+      state.displayName = action.payload ?? null;
+      persistUserData({ displayName: action.payload ?? null });
+    },
   },
 });
 
-export const { setUserData, clearUserData } = userSlice.actions;
+export const { setUserData, clearUserData, setImageUrl, setDisplayName } =
+  userSlice.actions;
+
 export default userSlice.reducer;
