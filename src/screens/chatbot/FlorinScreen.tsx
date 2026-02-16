@@ -1,4 +1,3 @@
-// screens/chatbot/FlorinScreen.tsx
 import React, {
   FC,
   useCallback,
@@ -37,13 +36,23 @@ import ChatInput from "./ChatInput";
 import { AppColors } from "../../styles/colors";
 
 import SuggestionChips from "../../components/aichatbot-components/SuggestionChips";
-import { askFlorinStream, getFlorinConversation } from "../../api/florinChat";
+import {
+  askFlorinStream,
+  getFlorinConversation,
+  deleteFlorinConversation,
+  FlorinApiError,
+} from "../../api/florinChat";
 
 import type {
   PlantIdConversationMessage,
   PlantIdConversationResponse,
 } from "../../types/florin";
-import type { AuthStackParamList } from "../../types/navigation";
+import type {
+  AuthStackParamList,
+  FlorinMode,
+  FlorinHealthContext,
+  ConfidenceInfo,
+} from "../../types/navigation";
 
 export type ChatMessageType = "question" | "answer";
 
@@ -53,17 +62,50 @@ export interface ChatMessage {
   type: ChatMessageType;
   created: string;
   isSkeleton?: boolean;
-  animateTyping?: boolean; // only true for *new* final answers
+  animateTyping?: boolean;
 }
 
-const FLORIN_INTRO_LOCAL: ChatMessage = {
-  id: "intro",
-  type: "answer",
-  created: new Date().toISOString(),
-  content:
-    "Hi, I’m Florin 🌿 I’ll guide you through details about this plant such as identification, care, and possible uses. Tap a question chip above or type your own question whenever you're ready.",
-  animateTyping: false,
-};
+function normalizeProbability(raw: any): number | null {
+  if (typeof raw !== "number" || !Number.isFinite(raw)) return null;
+  const normalized = raw > 1 ? raw / 100 : raw;
+  return Math.max(0, Math.min(1, normalized));
+}
+
+function getConfidence(p?: number | null): ConfidenceInfo {
+  if (typeof p !== "number") return null;
+
+  const clamped = Math.max(0, Math.min(1, p));
+  const percent = Math.round(clamped * 100);
+
+  if (clamped >= 0.85)
+    return {
+      value: clamped,
+      percent,
+      label: "High",
+      color: "#2E7D32",
+      bg: "#E8F5E9",
+      border: "#C8E6C9",
+    };
+
+  if (clamped >= 0.6)
+    return {
+      value: clamped,
+      percent,
+      label: "Medium",
+      color: "#F9A825",
+      bg: "#FFF8E1",
+      border: "#FFECB3",
+    };
+
+  return {
+    value: clamped,
+    percent,
+    label: "Low",
+    color: "#C62828",
+    bg: "#FFEBEE",
+    border: "#FFCDD2",
+  };
+}
 
 // emoji guard
 function hasEmoji(text: string) {
@@ -106,7 +148,7 @@ function formatReadable(text: string) {
     t = t.split(a).join(safe);
   });
 
-  // add spacing after sentence end before next sentence-like start
+  // paragraph breaks after sentence end
   t = t.replace(/([.!?])\s+(?=[A-Z0-9\u{1F300}-\u{1FAFF}])/gu, "$1\n\n");
 
   abbreviations.forEach((a) => {
@@ -117,15 +159,79 @@ function formatReadable(text: string) {
   return t.trim();
 }
 
-// Convert server messages to UI messages (NO typing for history)
+/**
+ *  Removes stray trailing '?' from statements while keeping real questions.
+ * - Keeps URLs / code-ish lines unchanged
+ * - Keeps '?' if the line looks like a real question
+ */
+function sanitizeQuestionMarks(text: string) {
+  const lines = String(text ?? "").split("\n");
+
+  const cleaned = lines.map((line) => {
+    const s = line.trim();
+    if (!s) return line;
+
+    // Don’t touch URLs / code fences / bullet lines
+    if (/https?:\/\/\S+/i.test(s)) return line;
+    if (/^```/.test(s)) return line;
+    if (/^[-*]\s/.test(s)) return line;
+
+    if (s.endsWith("?")) {
+      const lower = s.toLowerCase();
+
+      const looksLikeQuestion =
+        /^(who|what|when|where|why|how|can|could|would|should|is|are|do|does|did|will|may|might)\b/.test(
+          lower,
+        ) ||
+        /\b(any|which|or)\b.*\?$/.test(lower) ||
+        /\bplease\b.*\?$/.test(lower);
+
+      if (!looksLikeQuestion) {
+        // remove ONLY the trailing question mark
+        return line.replace(/\?\s*$/, "");
+      }
+    }
+
+    return line;
+  });
+
+  return cleaned.join("\n");
+}
+
 function toUiMessages(messages: PlantIdConversationMessage[]): ChatMessage[] {
   return messages.map((m, idx) => ({
     id: `${m.created}_${idx}`,
-    content: formatReadable(m.content),
+    content: sanitizeQuestionMarks(formatReadable(m.content)),
     type: m.type,
     created: m.created,
     animateTyping: false,
   }));
+}
+
+function buildIntro(params: {
+  mode: FlorinMode;
+  plantName?: string | null;
+  topDiseaseName?: string | null;
+}) {
+  if (params.mode === "health") {
+    const disease = params.topDiseaseName?.trim();
+    return ensureEmoji(
+      formatReadable(
+        `Hi, I’m Florin 🌿 I can help you understand this health assessment and what to do next.\n\n${
+          disease
+            ? `Detected topic: ${disease}.`
+            : "Share what you’re seeing and I’ll guide you."
+        }\n\nTap a chip above or type your question anytime.`,
+      ),
+    );
+  }
+
+  const name = params.plantName?.trim() || "this plant";
+  return ensureEmoji(
+    formatReadable(
+      `Hi, I’m Florin 🌿 I’ll guide you through details about ${name} such as identification, care, and possible uses.\n\nTap a chip above or type your message whenever you're ready.`,
+    ),
+  );
 }
 
 const FlorinScreen: FC = () => {
@@ -133,43 +239,96 @@ const FlorinScreen: FC = () => {
   const route = useRoute<RouteProp<AuthStackParamList, "FlorinScreen">>();
   const flatListRef = useRef<FlatList<ChatMessage>>(null);
 
-  const [messageData, setMessageData] = useState<ChatMessage[]>([
-    FLORIN_INTRO_LOCAL,
-  ]);
+  const accessToken: string | null = route.params?.accessToken ?? null;
+  const mode: FlorinMode = (route.params?.mode ?? "plant") as FlorinMode;
+
+  const plantName: string | null = route.params?.plantName ?? null;
+  const confidence = route.params?.confidence ?? null;
+
+  const healthContext: FlorinHealthContext | null =
+    (route.params as any)?.healthContext ?? null;
+
+  const topDiseaseName = healthContext?.topDiseaseName ?? null;
+
+  const introMsg: ChatMessage = useMemo(() => {
+    return {
+      id: "intro",
+      type: "answer",
+      created: new Date().toISOString(),
+      content: buildIntro({ mode, plantName, topDiseaseName }),
+      animateTyping: false,
+    };
+  }, [mode, plantName, topDiseaseName]);
+
+  const [messageData, setMessageData] = useState<ChatMessage[]>([introMsg]);
   const [msgInput, setMsgInput] = useState("");
   const [sending, setSending] = useState(false);
 
   const sendingRef = useRef(false);
   const [keyboardH, setKeyboardH] = useState(0);
 
-  const accessToken: string | null = route.params?.accessToken ?? null;
-  const plantName: string | null = route.params?.plantName ?? null;
-  const confidence = route.params?.confidence ?? null;
+  const [limitReached, setLimitReached] = useState(false);
+  const hasHistoryRef = useRef(false);
 
-  // ✅ Auto-open low confidence banner (dismissible)
+  // Plant low confidence warning
   const [showLowConfidence, setShowLowConfidence] = useState(false);
   const dismissedLowConfidenceRef = useRef(false);
 
+  // Health low confidence warning
+  const [showHealthLow, setShowHealthLow] = useState(false);
+  const dismissedHealthLowRef = useRef(false);
+
   useEffect(() => {
-    const isLow = confidence?.label === "Low";
-    if (isLow && !dismissedLowConfidenceRef.current) {
-      setShowLowConfidence(true);
-    } else {
+    // keep intro synced
+    setMessageData((prev) => {
+      if (prev.length && prev[0]?.id === "intro")
+        return [introMsg, ...prev.slice(1)];
+      return [introMsg, ...prev];
+    });
+  }, [introMsg]);
+
+  useEffect(() => {
+    if (mode !== "plant") {
       setShowLowConfidence(false);
+      return;
     }
-  }, [confidence?.label]);
+    const isLow = confidence?.label === "Low";
+    if (isLow && !dismissedLowConfidenceRef.current) setShowLowConfidence(true);
+    else setShowLowConfidence(false);
+  }, [confidence?.label, mode]);
+
+  useEffect(() => {
+    if (mode !== "health") {
+      setShowHealthLow(false);
+      return;
+    }
+
+    const isHealthy = healthContext?.isHealthyBinary === true;
+    const p = isHealthy
+      ? healthContext?.isHealthyProbability
+      : healthContext?.topDiseaseProbability;
+
+    const conf = getConfidence(typeof p === "number" ? p : null);
+
+    if (conf?.label === "Low" && !dismissedHealthLowRef.current)
+      setShowHealthLow(true);
+    else setShowHealthLow(false);
+  }, [
+    mode,
+    healthContext?.isHealthyBinary,
+    healthContext?.isHealthyProbability,
+    healthContext?.topDiseaseProbability,
+  ]);
 
   const canChat = useMemo(
     () => typeof accessToken === "string" && accessToken.length > 0,
     [accessToken],
   );
 
-  // Inverted chat: bottom = offset 0
-  const reversedData = useMemo(() => {
-    return [...messageData].reverse();
-  }, [messageData]);
+  const chatDisabled = sending || limitReached;
 
-  // near bottom detection (in inverted: near bottom means offset is small)
+  const reversedData = useMemo(() => [...messageData].reverse(), [messageData]);
+
   const [isNearBottom, setIsNearBottom] = useState(true);
   const isNearBottomRef = useRef(true);
   const setNearBottom = (v: boolean) => {
@@ -181,34 +340,37 @@ const FlorinScreen: FC = () => {
     flatListRef.current?.scrollToOffset({ offset: 0, animated });
   }, []);
 
-  // keyboard listeners
   useEffect(() => {
     const showSub = Keyboard.addListener("keyboardDidShow", (e) => {
       setKeyboardH(e.endCoordinates?.height ?? 0);
-      if (isNearBottomRef.current) {
+      if (isNearBottomRef.current)
         requestAnimationFrame(() => scrollToBottom(true));
-      }
     });
-    const hideSub = Keyboard.addListener("keyboardDidHide", () => {
-      setKeyboardH(0);
-    });
+    const hideSub = Keyboard.addListener("keyboardDidHide", () =>
+      setKeyboardH(0),
+    );
     return () => {
       showSub.remove();
       hideSub.remove();
     };
   }, [scrollToBottom]);
 
-  // Load conversation
+  const contextLabel = mode === "health" ? "this assessment" : "this plant";
+
   const loadConversation = useCallback(async () => {
     if (!canChat || !accessToken) {
-      setMessageData([FLORIN_INTRO_LOCAL]);
+      setMessageData([introMsg]);
+      setLimitReached(false);
+      hasHistoryRef.current = false;
       return;
     }
 
     try {
+      setLimitReached(false);
+
       const loadId = `load_${Date.now()}`;
       setMessageData([
-        FLORIN_INTRO_LOCAL,
+        introMsg,
         {
           id: loadId,
           type: "answer",
@@ -225,19 +387,42 @@ const FlorinScreen: FC = () => {
       const msgs = Array.isArray(data?.messages) ? data.messages : [];
       const ui = msgs.length ? toUiMessages(msgs) : [];
 
-      setMessageData(
-        ui.length ? [FLORIN_INTRO_LOCAL, ...ui] : [FLORIN_INTRO_LOCAL],
-      );
+      setMessageData(ui.length ? [introMsg, ...ui] : [introMsg]);
+      hasHistoryRef.current = ui.length > 0;
 
       requestAnimationFrame(() => scrollToBottom(false));
       setNearBottom(true);
     } catch (err: any) {
-      // silently reset to intro
-      setMessageData([FLORIN_INTRO_LOCAL]);
+      if (err instanceof FlorinApiError && err.code === "LIMIT_REACHED") {
+        setLimitReached(true);
+        setMessageData([
+          introMsg,
+          {
+            id: `limit_${Date.now()}`,
+            type: "answer",
+            created: new Date().toISOString(),
+            content: sanitizeQuestionMarks(
+              formatReadable(
+                ensureEmoji(
+                  `You’ve reached today’s chat limit for ${contextLabel}.\n\nYou can still view your previous messages above. Try again later, or reset the conversation if you want to start fresh.`,
+                ),
+              ),
+            ),
+            animateTyping: false,
+          },
+        ]);
+        requestAnimationFrame(() => scrollToBottom(false));
+        setNearBottom(true);
+        return;
+      }
+
+      setMessageData([introMsg]);
+      setLimitReached(false);
+      hasHistoryRef.current = false;
       requestAnimationFrame(() => scrollToBottom(false));
       setNearBottom(true);
     }
-  }, [accessToken, canChat, scrollToBottom]);
+  }, [accessToken, canChat, scrollToBottom, introMsg, contextLabel]);
 
   useFocusEffect(
     useCallback(() => {
@@ -245,15 +430,12 @@ const FlorinScreen: FC = () => {
     }, [loadConversation]),
   );
 
-  // auto-scroll only if user is near bottom (and new message appended)
   const prevLenRef = useRef(messageData.length);
   useEffect(() => {
     const prevLen = prevLenRef.current;
-
     if (messageData.length > prevLen && isNearBottomRef.current) {
       requestAnimationFrame(() => scrollToBottom(true));
     }
-
     prevLenRef.current = messageData.length;
   }, [messageData.length, scrollToBottom]);
 
@@ -262,6 +444,7 @@ const FlorinScreen: FC = () => {
       const q = questionText.trim();
       if (!q) return;
       if (!canChat || !accessToken) return;
+      if (limitReached) return;
 
       if (sendingRef.current) return;
       sendingRef.current = true;
@@ -292,6 +475,7 @@ const FlorinScreen: FC = () => {
         await askFlorinStream({
           accessToken,
           question: q,
+          isFirstMessage: !hasHistoryRef.current,
           onDelta: (delta) => {
             const d = String(delta ?? "");
             if (d.trim() === "[DONE]") return;
@@ -299,8 +483,12 @@ const FlorinScreen: FC = () => {
           },
         });
 
-        const finalText = formatReadable(
-          ensureEmoji(buffer.trim() ? buffer : "Done (no text received)"),
+        hasHistoryRef.current = true;
+
+        const finalText = sanitizeQuestionMarks(
+          formatReadable(
+            ensureEmoji(buffer.trim() ? buffer : "Done (no text received)"),
+          ),
         );
 
         setMessageData((prev) =>
@@ -316,10 +504,31 @@ const FlorinScreen: FC = () => {
           ),
         );
       } catch (err: any) {
-        const status = err?.status ?? err?.response?.status;
+        if (err instanceof FlorinApiError && err.code === "LIMIT_REACHED") {
+          setLimitReached(true);
 
-        if (status === 404) {
-          setMessageData([FLORIN_INTRO_LOCAL]);
+          setMessageData((prev) =>
+            prev.map((m) =>
+              m.id === streamId
+                ? {
+                    ...m,
+                    isSkeleton: false,
+                    content: sanitizeQuestionMarks(
+                      formatReadable(
+                        ensureEmoji(
+                          `You’ve reached the chat limit for ${contextLabel}.\n\nYou can view your previous conversation, and try again later.`,
+                        ),
+                      ),
+                    ),
+                    animateTyping: false,
+                  }
+                : m,
+            ),
+          );
+        } else if (err instanceof FlorinApiError && err.code === "NOT_FOUND") {
+          setMessageData([introMsg]);
+          setLimitReached(false);
+          hasHistoryRef.current = false;
         } else {
           setMessageData((prev) => [
             ...prev.filter((m) => m.id !== streamId),
@@ -337,7 +546,7 @@ const FlorinScreen: FC = () => {
         sendingRef.current = false;
       }
     },
-    [accessToken, canChat],
+    [accessToken, canChat, limitReached, introMsg, contextLabel],
   );
 
   const onMessageSent = useCallback(async () => {
@@ -347,10 +556,26 @@ const FlorinScreen: FC = () => {
     await sendQuestion(q);
   }, [msgInput, sendQuestion]);
 
-  const renderItem: ListRenderItem<ChatMessage> = useCallback(({ item }) => {
-    if (item.type === "question") {
-      return <SentMessage message={item.content} />;
+  const onResetConversation = useCallback(async () => {
+    if (!accessToken) return;
+    try {
+      setSending(true);
+      await deleteFlorinConversation(accessToken);
+      setLimitReached(false);
+      hasHistoryRef.current = false;
+      setMessageData([introMsg]);
+      requestAnimationFrame(() => scrollToBottom(false));
+      setNearBottom(true);
+    } catch {
+      // ignore
+    } finally {
+      setSending(false);
+      sendingRef.current = false;
     }
+  }, [accessToken, scrollToBottom, introMsg]);
+
+  const renderItem: ListRenderItem<ChatMessage> = useCallback(({ item }) => {
+    if (item.type === "question") return <SentMessage message={item.content} />;
 
     return (
       <ResponseMessage
@@ -366,10 +591,8 @@ const FlorinScreen: FC = () => {
 
   const onScroll = useCallback((e: NativeSyntheticEvent<NativeScrollEvent>) => {
     const { contentOffset } = e.nativeEvent;
-    const nearBottom = contentOffset.y < 120; // inverted list: bottom ~ 0
-    if (nearBottom !== isNearBottomRef.current) {
-      setNearBottom(nearBottom);
-    }
+    const nearBottom = contentOffset.y < 120;
+    if (nearBottom !== isNearBottomRef.current) setNearBottom(nearBottom);
   }, []);
 
   if (!accessToken) {
@@ -388,7 +611,7 @@ const FlorinScreen: FC = () => {
           <Ionicons name="leaf-outline" size={44} color="#2E7D32" />
           <Text style={styles.emptyTitle}>Scan required 📸🌿</Text>
           <Text style={styles.emptySub}>
-            Choose a scanned plant card to start chatting with Florin.
+            Choose a plant scan or health assessment card to start chatting.
           </Text>
         </View>
       </View>
@@ -414,24 +637,50 @@ const FlorinScreen: FC = () => {
         >
           <AIHeader />
 
-          {/* ✅ Low confidence warning banner (auto-opens, user can close) */}
-          {showLowConfidence && confidence?.label === "Low" && (
-            <View style={styles.lowConfidenceWrap}>
-              <View style={styles.lowConfidenceLeft}>
+          {/* LIMIT REACHED BANNER */}
+          {limitReached && (
+            <View style={styles.limitWrap}>
+              <View style={styles.limitLeft}>
+                <Ionicons
+                  name="alert-circle-outline"
+                  size={18}
+                  color="#8E3B00"
+                />
+                <Text style={styles.limitText}>
+                  Chat limit reached for {contextLabel}. Try again later, or
+                  reset the conversation.
+                </Text>
+              </View>
+
+              <TouchableOpacity
+                onPress={onResetConversation}
+                disabled={sending}
+                style={[styles.limitResetBtn, sending && { opacity: 0.6 }]}
+              >
+                <Ionicons name="refresh" size={16} color="#8E3B00" />
+                <Text style={styles.limitResetText}>Reset</Text>
+              </TouchableOpacity>
+            </View>
+          )}
+
+          {/* HEALTH LOW CONFIDENCE BANNER */}
+          {mode === "health" && showHealthLow && (
+            <View style={styles.healthLowWrap}>
+              <View style={styles.healthLowLeft}>
                 <Ionicons name="warning-outline" size={18} color="#C62828" />
-                <Text style={styles.lowConfidenceText}>
-                  Low confidence: this scan may not match the real plant, so
-                  details may be inaccurate. Try rescanning with clearer
-                  lighting and multiple angles. 📸🌿
+                <Text style={styles.healthLowText}>
+                  Low confidence on this health assessment, so the result may be
+                  inaccurate. Consider rescanning with clearer lighting and
+                  closer focus. 📸🩺
                 </Text>
               </View>
 
               <TouchableOpacity
                 onPress={() => {
-                  dismissedLowConfidenceRef.current = true;
-                  setShowLowConfidence(false);
+                  dismissedHealthLowRef.current = true;
+                  setShowHealthLow(false);
                 }}
-                style={styles.lowConfidenceClose}
+                style={styles.healthLowClose}
                 hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
               >
                 <Ionicons name="close" size={18} color="#C62828" />
@@ -439,7 +688,40 @@ const FlorinScreen: FC = () => {
             </View>
           )}
 
-          <SuggestionChips plantName={plantName} onPick={sendQuestion} />
+          {/* PLANT LOW CONFIDENCE BANNER */}
+          {mode === "plant" &&
+            showLowConfidence &&
+            confidence?.label === "Low" && (
+              <View style={styles.lowConfidenceWrap}>
+                <View style={styles.lowConfidenceLeft}>
+                  <Ionicons name="warning-outline" size={18} color="#C62828" />
+                  <Text style={styles.lowConfidenceText}>
+                    Low confidence: this scan may not match the real plant, so
+                    details may be inaccurate. Try rescanning with clearer
+                    lighting and multiple angles. 📸🌿
+                  </Text>
+                </View>
+
+                <TouchableOpacity
+                  onPress={() => {
+                    dismissedLowConfidenceRef.current = true;
+                    setShowLowConfidence(false);
+                  }}
+                  style={styles.lowConfidenceClose}
+                  hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                >
+                  <Ionicons name="close" size={18} color="#C62828" />
+                </TouchableOpacity>
+              </View>
+            )}
+
+          {/* IMPORTANT: your SuggestionChips must accept these props */}
+          <SuggestionChips
+            mode={mode}
+            plantName={plantName}
+            healthContext={healthContext}
+            onPick={sendQuestion}
+          />
 
           <View style={{ flex: 1 }}>
             <FlatList
@@ -482,7 +764,7 @@ const FlorinScreen: FC = () => {
             messageValue={msgInput}
             setMessageValue={setMsgInput}
             onMessageSent={onMessageSent}
-            disabled={sending}
+            disabled={chatDisabled}
           />
         </KeyboardAvoidingView>
       </View>
@@ -536,7 +818,53 @@ const styles = StyleSheet.create({
     fontSize: s(12),
   },
 
-  // ✅ Low confidence banner styles
+  // LIMIT banner
+  limitWrap: {
+    marginHorizontal: s(12),
+    marginTop: vs(10),
+    marginBottom: vs(6),
+    backgroundColor: "#FFF3E0",
+    borderColor: "#FFE0B2",
+    borderWidth: 1,
+    borderRadius: 14,
+    paddingVertical: vs(10),
+    paddingHorizontal: s(10),
+    flexDirection: "row",
+    alignItems: "flex-start",
+    justifyContent: "space-between",
+    gap: s(10),
+  },
+  limitLeft: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: s(8),
+  },
+  limitText: {
+    flex: 1,
+    color: "#8E3B00",
+    fontSize: s(12),
+    lineHeight: vs(16),
+    fontFamily: "Poppins-Medium",
+  },
+  limitResetBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: s(6),
+    paddingHorizontal: s(10),
+    paddingVertical: vs(6),
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: "#FFE0B2",
+    backgroundColor: "#FFFFFF",
+  },
+  limitResetText: {
+    color: "#8E3B00",
+    fontFamily: "Poppins-Medium",
+    fontSize: s(12),
+  },
+
+  // Plant low confidence banner
   lowConfidenceWrap: {
     marginHorizontal: s(12),
     marginTop: vs(10),
@@ -564,7 +892,35 @@ const styles = StyleSheet.create({
     lineHeight: vs(16),
     fontFamily: "Poppins-Medium",
   },
-  lowConfidenceClose: {
-    paddingTop: 2,
+  lowConfidenceClose: { paddingTop: 2 },
+
+  // Health low confidence banner
+  healthLowWrap: {
+    marginHorizontal: s(12),
+    marginTop: vs(10),
+    marginBottom: vs(6),
+    backgroundColor: "#FFEBEE",
+    borderColor: "#FFCDD2",
+    borderWidth: 1,
+    borderRadius: 14,
+    paddingVertical: vs(10),
+    paddingHorizontal: s(10),
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: s(8),
   },
+  healthLowLeft: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: s(8),
+  },
+  healthLowText: {
+    flex: 1,
+    color: "#7A1C1C",
+    fontSize: s(12),
+    lineHeight: vs(16),
+    fontFamily: "Poppins-Medium",
+  },
+  healthLowClose: { paddingTop: 2 },
 });

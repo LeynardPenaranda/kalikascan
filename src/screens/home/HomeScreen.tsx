@@ -108,7 +108,7 @@ const getConfidence = (p?: number | null) => {
 };
 
 // ---------------------------
-// ✅ HOME HEALTH LABEL HELPERS (same behavior as MyGarden)
+//  HOME HEALTH LABEL HELPERS (same behavior as MyGarden)
 // ---------------------------
 function getDiseaseSuggestions(doc: HealthAssessmentDoc): any[] {
   const res = (doc as any)?.response?.result;
@@ -192,7 +192,7 @@ const HomeScreen: FC = () => {
   const [detailsOpen, setDetailsOpen] = useState(false);
 
   // ---------------------------
-  // ✅ HEALTH DETAILS MODAL STATE
+  //  HEALTH DETAILS MODAL STATE
   // ---------------------------
   const [selectedHealth, setSelectedHealth] =
     useState<HealthAssessmentDoc | null>(null);
@@ -285,7 +285,7 @@ const HomeScreen: FC = () => {
   }, []);
 
   // ---------------------------
-  // ✅ MODAL OPEN/CLOSE (HEALTH)
+  //  MODAL OPEN/CLOSE (HEALTH)
   // ---------------------------
   const openHealthDetails = useCallback((doc: HealthAssessmentDoc) => {
     setSelectedHealth(doc);
@@ -339,7 +339,7 @@ const HomeScreen: FC = () => {
   }, [navigation, search]);
 
   // ---------------------------
-  // ✅ HEALTH CARD RENDERER (UPDATED)
+  //  HEALTH CARD RENDERER (UPDATED)
   // - shows pill label (Disease/Diseases/Healthy)
   // - confidence badge percent-only
   // ---------------------------
@@ -374,7 +374,7 @@ const HomeScreen: FC = () => {
           </View>
 
           <View style={styles.hCardInfo}>
-            {/* ✅ This replaces the old subtitle text */}
+            {/*  This replaces the old subtitle text */}
             <View
               style={[
                 styles.diseasePill,
@@ -392,7 +392,7 @@ const HomeScreen: FC = () => {
               </Text>
             </View>
 
-            {/* ✅ percent-only confidence badge */}
+            {/*  percent-only confidence badge */}
             {confidence && (
               <View
                 style={[
@@ -443,7 +443,7 @@ const HomeScreen: FC = () => {
         </TouchableOpacity>
       </View>
 
-      {/* Search input (KEEP DESIGN EXACTLY) */}
+      {/* Search input */}
       <Pressable
         style={styles.inputContainer}
         onPress={() => inputRef.current?.focus()}
@@ -704,7 +704,7 @@ const styles = StyleSheet.create({
     gap: vs(6),
   },
 
-  // ✅ pill styles (added)
+  //  pill styles (added)
   diseasePill: {
     alignSelf: "flex-start",
     maxWidth: "100%",
@@ -800,7 +800,8 @@ const styles = StyleSheet.create({
 
   primaryBtn: {
     width: "100%",
-    backgroundColor: AppColors.button,
+    borderColor: "#D9E6DA",
+    backgroundColor: "#F6FBF7",
     borderRadius: s(12),
     paddingVertical: vs(12),
     flexDirection: "row",
@@ -810,7 +811,7 @@ const styles = StyleSheet.create({
   },
   primaryBtnText: {
     fontFamily: "Poppins-SemiBold",
-    color: "white",
+    color: AppColors.button,
     fontSize: s(13),
   },
 

@@ -7,17 +7,39 @@ import {
   View,
 } from "react-native";
 import { s, vs } from "react-native-size-matters";
+import type { FlorinHealthContext, FlorinMode } from "../../types/navigation";
 
 type Props = {
+  mode?: FlorinMode; // "plant" | "health"
   plantName?: string | null;
+  healthContext?: FlorinHealthContext | null;
   onPick: (text: string) => void;
 };
 
-const SuggestionChips: FC<Props> = ({ plantName, onPick }) => {
+const SuggestionChips: FC<Props> = ({
+  mode = "plant",
+  plantName,
+  healthContext,
+  onPick,
+}) => {
   const name = plantName?.trim() || "this plant";
+  const disease = healthContext?.topDiseaseName?.trim() || "this issue";
 
-  const chips = useMemo(
-    () => [
+  const chips = useMemo(() => {
+    if (mode === "health") {
+      return [
+        "Explain this health assessment result in simple terms 🩺",
+        `What does "${disease}" mean?`,
+        `Main causes of ${disease}`,
+        `How do I treat ${disease}?`,
+        `How do I prevent ${disease} from coming back?`,
+        "What should I check next on the leaves and stems? 🔍",
+        "Is this dangerous to people or pets? 🧪",
+      ];
+    }
+
+    // default: plant scan chips
+    return [
       `Common health problems of ${name}`,
       `How often should I water ${name}?`,
       `Best soil for ${name}`,
@@ -25,9 +47,8 @@ const SuggestionChips: FC<Props> = ({ plantName, onPick }) => {
       `Common pests of ${name}`,
       `Is ${name} toxic to pets or humans?`,
       `How to propagate ${name}`,
-    ],
-    [name],
-  );
+    ];
+  }, [mode, name, disease]);
 
   return (
     <View style={styles.wrap}>
@@ -71,6 +92,6 @@ const styles = StyleSheet.create({
     fontSize: s(12),
     color: "#1F2D23",
     fontWeight: "800",
-    maxWidth: s(240),
+    maxWidth: s(260),
   },
 });

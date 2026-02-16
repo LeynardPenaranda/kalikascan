@@ -504,7 +504,7 @@ const MyGardenScreen: FC = () => {
               mode === "health" && styles.modeTextActive,
             ]}
           >
-            Health
+            Plants Health
           </Text>
         </TouchableOpacity>
       </View>

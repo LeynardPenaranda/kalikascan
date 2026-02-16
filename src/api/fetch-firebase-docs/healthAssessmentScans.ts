@@ -12,6 +12,7 @@ import {
 } from "firebase/firestore";
 
 import type { HealthAssessmentSummary } from "../../types/healthAssessments";
+import { deleteFlorinConversation, FlorinApiError } from "../florinChat";
 
 // Firestore doc type
 export type HealthAssessmentDoc = HealthAssessmentSummary & {
@@ -58,11 +59,44 @@ export async function fetchHealthAssessmentScanById(params: {
   return { id: snap.id, ...(snap.data() as any) } as HealthAssessmentDoc;
 }
 
+/**
+ *  Delete the health assessment doc AND its Plant.id conversation (if it exists).
+ * - Reads the doc first to get accessToken
+ * - Attempts to delete conversation (404/NOT_FOUND is fine)
+ * - Deletes Firestore doc
+ */
 export async function deleteHealthAssessmentScan(params: {
   uid: string;
   scanId: string;
 }) {
+  // 1) Read doc to find accessToken (if any)
   const ref = doc(db, "users", params.uid, "health_assessments", params.scanId);
+  const snap = await getDoc(ref);
+
+  const accessToken: string | null = snap.exists()
+    ? ((snap.data() as any)?.accessToken ?? null)
+    : null;
+
+  // 2) Delete Plant.id conversation if we have a token
+  if (accessToken) {
+    try {
+      await deleteFlorinConversation(accessToken);
+    } catch (err: any) {
+      // If conversation doesn't exist anymore, ignore
+      if (err instanceof FlorinApiError && err.code === "NOT_FOUND") {
+        // ok
+      } else {
+        // optional: log, but don't block deletion
+        console.log(
+          "[deleteHealthAssessmentScan] conversation delete failed:",
+          err,
+        );
+      }
+    }
+  }
+
+  // 3) Delete Firestore doc (even if conversation delete failed)
   await deleteDoc(ref);
+
   return true;
 }

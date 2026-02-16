@@ -1,12 +1,11 @@
-// screens/chatbot/ChatbotScreen.tsx
-import React, { FC, useCallback, useState } from "react";
+import React, { FC, useCallback, useMemo, useState } from "react";
 import {
   StyleSheet,
   View,
   Text,
   Image,
   TouchableOpacity,
-  FlatList,
+  SectionList,
   ActivityIndicator,
 } from "react-native";
 import AppheaderText from "../../components/ui/AppheaderText";
@@ -19,6 +18,7 @@ import {
 import type {
   AuthStackParamList,
   ConfidenceInfo,
+  FlorinHealthContext,
 } from "../../types/navigation";
 import { Ionicons } from "@expo/vector-icons";
 import { useSelector } from "react-redux";
@@ -29,20 +29,18 @@ import {
   type PlantScanDoc,
 } from "../../api/fetch-firebase-docs/plantScans";
 
-/**
- * Consistent confidence:
- * - Always derive confidence from TopSuggestion probability first
- * - If missing, fallback to scan.isPlant.probability
- * - If still missing, fallback to scan.probability (root scan-level)
- * - Normalize values that might be 0..1 OR 0..100
- */
+import {
+  fetchHealthAssessmentScans,
+  type HealthAssessmentDoc,
+} from "../../api/fetch-firebase-docs/healthAssessmentScans";
+
+/** Normalize 0..1 or 0..100 into 0..1 */
 function normalizeProbability(raw: any): number | null {
   if (typeof raw !== "number" || !Number.isFinite(raw)) return null;
-  const normalized = raw > 1 ? raw / 100 : raw; // handle percent
-  return Math.max(0, Math.min(1, normalized)); // clamp 0..1
+  const normalized = raw > 1 ? raw / 100 : raw;
+  return Math.max(0, Math.min(1, normalized));
 }
 
-// ✅ IMPORTANT: Explicit return type so label is "High" | "Medium" | "Low"
 function getConfidence(p?: number | null): ConfidenceInfo {
   if (typeof p !== "number") return null;
 
@@ -79,34 +77,50 @@ function getConfidence(p?: number | null): ConfidenceInfo {
   };
 }
 
+type SectionRow =
+  | { kind: "health"; doc: HealthAssessmentDoc }
+  | { kind: "plant"; doc: PlantScanDoc };
+
+type SectionType = {
+  title: string;
+  data: SectionRow[];
+  emptyText: string;
+};
+
 const ChatbotScreen: FC = () => {
   const navigation = useNavigation<NavigationProp<AuthStackParamList>>();
   const uid = useSelector((s: RootState) => s.userSlice.uid);
 
-  const [scans, setScans] = useState<PlantScanDoc[]>([]);
+  const [plantScans, setPlantScans] = useState<PlantScanDoc[]>([]);
+  const [healthScans, setHealthScans] = useState<HealthAssessmentDoc[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
 
   const load = useCallback(async () => {
     if (!uid) return;
-    const data = await fetchPlantScans(uid);
 
-    setScans(
-      [...data].sort((a, b) => {
-        const at = a.createdAt?.seconds ? a.createdAt.seconds : 0;
-        const bt = b.createdAt?.seconds ? b.createdAt.seconds : 0;
-        return bt - at;
-      }),
-    );
+    const [plants, health] = await Promise.all([
+      fetchPlantScans(uid),
+      fetchHealthAssessmentScans(uid),
+    ]);
+
+    setPlantScans(plants ?? []);
+    setHealthScans(health ?? []);
   }, [uid]);
 
   useFocusEffect(
     useCallback(() => {
+      let mounted = true;
+
       (async () => {
         setLoading(true);
         await load();
-        setLoading(false);
+        if (mounted) setLoading(false);
       })();
+
+      return () => {
+        mounted = false;
+      };
     }, [load]),
   );
 
@@ -116,7 +130,17 @@ const ChatbotScreen: FC = () => {
     setRefreshing(false);
   }, [load]);
 
-  const openChat = useCallback(
+  const healthList = useMemo(
+    () => (healthScans ?? []).filter((x) => !!(x as any)?.accessToken),
+    [healthScans],
+  );
+
+  const plantList = useMemo(
+    () => (plantScans ?? []).filter((x) => !!x.accessToken),
+    [plantScans],
+  );
+
+  const openPlantChat = useCallback(
     (scan: PlantScanDoc) => {
       const token = scan.accessToken ?? null;
       if (!token) return;
@@ -134,12 +158,187 @@ const ChatbotScreen: FC = () => {
 
       navigation.navigate("FlorinScreen", {
         accessToken: token,
+        mode: "plant",
         plantName,
         thumbnailUrl,
-        confidence, // ✅ typed correctly now
+        confidence,
       });
     },
     [navigation],
+  );
+
+  const openHealthChat = useCallback(
+    (h: HealthAssessmentDoc) => {
+      const token = (h as any)?.accessToken ?? null;
+      if (!token) return;
+
+      const thumb = (h as any)?.imageUrls?.[0] ?? null;
+
+      const healthContext: FlorinHealthContext = {
+        isHealthyBinary: (h as any)?.isHealthyBinary ?? null,
+        isHealthyProbability: normalizeProbability(
+          (h as any)?.isHealthyProbability,
+        ),
+        topDiseaseName: (h as any)?.topDisease?.name ?? null,
+        topDiseaseProbability: normalizeProbability(
+          (h as any)?.topDisease?.probability,
+        ),
+      };
+
+      navigation.navigate("FlorinScreen", {
+        accessToken: token,
+        mode: "health",
+        thumbnailUrl: thumb,
+        healthContext,
+        plantName: null,
+        confidence: null,
+      });
+    },
+    [navigation],
+  );
+
+  /**  Show percent for Low / Medium / High (all) */
+  const renderPercentBadge = useCallback((conf: ConfidenceInfo) => {
+    if (!conf) return null;
+
+    return (
+      <View
+        style={[
+          styles.percentBadge,
+          { backgroundColor: conf.bg, borderColor: conf.border },
+        ]}
+      >
+        <Text style={[styles.percentText, { color: conf.color }]}>
+          {conf.percent}%
+        </Text>
+      </View>
+    );
+  }, []);
+
+  const sections: SectionType[] = useMemo(() => {
+    return [
+      {
+        title: "Health Assessments",
+        data: healthList.map((doc) => ({ kind: "health" as const, doc })),
+        emptyText: "No health assessments yet 🩺",
+      },
+      {
+        title: "Plant Scans",
+        data: plantList.map((doc) => ({ kind: "plant" as const, doc })),
+        emptyText: "No plant scans yet 🌿",
+      },
+    ];
+  }, [healthList, plantList]);
+
+  const renderItem = useCallback(
+    ({ item }: { item: SectionRow }) => {
+      if (item.kind === "plant") {
+        const doc = item.doc as PlantScanDoc;
+        const title = doc.topSuggestion?.name || "Unknown Plant 🌿";
+        const thumb = doc.imageUrls?.[0];
+
+        const topProbability =
+          normalizeProbability(doc.topSuggestion?.probability) ??
+          normalizeProbability((doc as any)?.isPlant?.probability) ??
+          normalizeProbability((doc as any)?.probability) ??
+          null;
+
+        const confidence = getConfidence(topProbability);
+
+        return (
+          <TouchableOpacity
+            style={styles.card}
+            onPress={() => openPlantChat(doc)}
+            activeOpacity={0.88}
+          >
+            <View style={styles.thumb}>
+              {thumb ? (
+                <Image source={{ uri: thumb }} style={styles.thumbImg} />
+              ) : (
+                <Ionicons name="leaf" size={18} color="#2E7D32" />
+              )}
+            </View>
+
+            <View style={{ flex: 1 }}>
+              <Text style={styles.cardTitle} numberOfLines={1}>
+                {title}
+              </Text>
+              <Text style={styles.cardSub} numberOfLines={1}>
+                Tap to chat 🌿
+              </Text>
+            </View>
+
+            {renderPercentBadge(confidence)}
+
+            <Ionicons name="chevron-forward" size={18} color="#111" />
+          </TouchableOpacity>
+        );
+      }
+
+      // health assessment
+      const h = item.doc as HealthAssessmentDoc;
+      const thumb = (h as any)?.imageUrls?.[0];
+
+      const isHealthy = (h as any)?.isHealthyBinary === true;
+      const healthyP = normalizeProbability((h as any)?.isHealthyProbability);
+      const diseaseName = (h as any)?.topDisease?.name ?? "Possible issue";
+      const diseaseP = normalizeProbability(
+        (h as any)?.topDisease?.probability,
+      );
+
+      // choose a single probability to badge
+      const chosenP = isHealthy ? healthyP : diseaseP;
+      const chosenConf = getConfidence(chosenP);
+
+      return (
+        <TouchableOpacity
+          style={styles.card}
+          onPress={() => openHealthChat(h)}
+          activeOpacity={0.88}
+        >
+          <View style={styles.thumb}>
+            {thumb ? (
+              <Image source={{ uri: thumb }} style={styles.thumbImg} />
+            ) : (
+              <Ionicons name="medkit-outline" size={18} color="#2E7D32" />
+            )}
+          </View>
+
+          <View style={{ flex: 1 }}>
+            <Text style={styles.cardTitle} numberOfLines={1}>
+              Health Assessment 🩺
+            </Text>
+            <Text style={styles.cardSub} numberOfLines={1}>
+              {isHealthy ? "All good • " : `${diseaseName} • `}Tap to chat 🌿
+            </Text>
+          </View>
+
+          {renderPercentBadge(chosenConf)}
+
+          <Ionicons name="chevron-forward" size={18} color="#111" />
+        </TouchableOpacity>
+      );
+    },
+    [openPlantChat, openHealthChat, renderPercentBadge],
+  );
+
+  const renderSectionHeader = useCallback(
+    ({ section }: { section: SectionType }) => {
+      return <Text style={styles.sectionTitle}>{section.title}</Text>;
+    },
+    [],
+  );
+
+  const renderSectionFooter = useCallback(
+    ({ section }: { section: SectionType }) => {
+      if (section.data?.length) return null;
+      return (
+        <View style={styles.sectionEmpty}>
+          <Text style={styles.sectionEmptyText}>{section.emptyText}</Text>
+        </View>
+      );
+    },
+    [],
   );
 
   return (
@@ -152,7 +351,7 @@ const ChatbotScreen: FC = () => {
       />
 
       <Text style={styles.description}>
-        Choose a scanned plant to chat with Florin 🌿
+        Chat about plant scans or health assessments 🌿🩺
       </Text>
 
       {loading ? (
@@ -161,95 +360,19 @@ const ChatbotScreen: FC = () => {
         </View>
       ) : (
         <View style={styles.listWrap}>
-          <FlatList
-            data={scans.filter((x) => !!x.accessToken)}
-            keyExtractor={(i) => i.id}
+          <SectionList
+            sections={sections}
+            keyExtractor={(row, index) =>
+              `${row.kind}_${(row.doc as any)?.id ?? index}`
+            }
+            renderItem={renderItem}
+            renderSectionHeader={renderSectionHeader}
+            renderSectionFooter={renderSectionFooter}
+            stickySectionHeadersEnabled
             showsVerticalScrollIndicator={false}
             refreshing={refreshing}
             onRefresh={onRefresh}
             contentContainerStyle={{ paddingBottom: s(120) }}
-            ListEmptyComponent={
-              <View style={styles.empty}>
-                <Ionicons name="leaf-outline" size={40} color="#2E7D32" />
-                <Text style={styles.emptyTitle}>No scanned plants yet</Text>
-                <Text style={styles.emptyText}>
-                  Scan a plant first, then come back here to chat with Florin
-                  📸🌿
-                </Text>
-              </View>
-            }
-            renderItem={({ item }) => {
-              const title = item.topSuggestion?.name || "Unknown Plant 🌿";
-              const thumb = item.imageUrls?.[0];
-
-              const topProbability =
-                normalizeProbability(item.topSuggestion?.probability) ??
-                normalizeProbability((item as any)?.isPlant?.probability) ??
-                normalizeProbability((item as any)?.probability) ??
-                null;
-
-              const confidence = getConfidence(topProbability);
-
-              return (
-                <TouchableOpacity
-                  style={styles.card}
-                  onPress={() => openChat(item)}
-                  activeOpacity={0.88}
-                >
-                  <View style={styles.thumb}>
-                    {thumb ? (
-                      <Image source={{ uri: thumb }} style={styles.thumbImg} />
-                    ) : (
-                      <Ionicons name="leaf" size={18} color="#2E7D32" />
-                    )}
-                  </View>
-
-                  <View style={{ flex: 1 }}>
-                    <Text style={styles.cardTitle} numberOfLines={1}>
-                      {title}
-                    </Text>
-
-                    <Text style={styles.cardSub} numberOfLines={1}>
-                      Tap to chat with Florin 🌿
-                    </Text>
-                  </View>
-
-                  {confidence && (
-                    <View
-                      style={[
-                        styles.confidenceBadge,
-                        {
-                          backgroundColor: confidence.bg,
-                          borderColor: confidence.border,
-                        },
-                      ]}
-                    >
-                      <Text
-                        style={[
-                          styles.confidenceLabel,
-                          { color: confidence.color },
-                        ]}
-                      >
-                        {confidence.label}
-                      </Text>
-
-                      <View style={styles.confidenceDivider} />
-
-                      <Text
-                        style={[
-                          styles.confidencePercent,
-                          { color: confidence.color },
-                        ]}
-                      >
-                        {confidence.percent}%
-                      </Text>
-                    </View>
-                  )}
-
-                  <Ionicons name="chevron-forward" size={18} color="#111" />
-                </TouchableOpacity>
-              );
-            }}
           />
         </View>
       )}
@@ -275,9 +398,33 @@ const styles = StyleSheet.create({
     fontSize: s(13),
     lineHeight: vs(18),
     color: "#2F3E34",
-    marginBottom: vs(14),
+    marginBottom: vs(12),
   },
   listWrap: { flex: 1, width: "100%" },
+
+  // sticky header label
+  sectionTitle: {
+    fontSize: s(13),
+    fontWeight: "900",
+    color: "#111",
+    paddingVertical: vs(8),
+    paddingHorizontal: s(2),
+    backgroundColor: "#F6FFF8",
+  },
+
+  sectionEmpty: {
+    backgroundColor: "white",
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: "#eaeaea",
+    padding: s(12),
+    marginBottom: vs(10),
+  },
+  sectionEmptyText: {
+    color: "#4B6B57",
+    fontSize: s(12),
+    fontWeight: "700",
+  },
 
   card: {
     flexDirection: "row",
@@ -305,44 +452,17 @@ const styles = StyleSheet.create({
   cardTitle: { fontWeight: "800", color: "#111", fontSize: s(13) },
   cardSub: { color: "#666", fontSize: s(11), marginTop: 2 },
 
-  confidenceBadge: {
+  // percent-only badge (shows for low/medium/high)
+  percentBadge: {
     alignSelf: "center",
-    flexDirection: "row",
-    alignItems: "center",
     paddingHorizontal: 10,
     paddingVertical: 5,
     borderRadius: 999,
-    gap: 6,
     borderWidth: 1,
     marginRight: 6,
   },
-  confidenceLabel: {
+  percentText: {
     fontFamily: "Poppins-Bold",
     fontSize: 11,
-  },
-  confidenceDivider: {
-    width: 1,
-    height: 12,
-    backgroundColor: "#00000022",
-  },
-  confidencePercent: {
-    fontFamily: "Poppins-Bold",
-    fontSize: 11,
-  },
-
-  empty: { alignItems: "center", marginTop: vs(30), paddingHorizontal: s(10) },
-  emptyTitle: {
-    marginTop: vs(10),
-    fontWeight: "800",
-    fontSize: s(15),
-    color: "#111",
-  },
-  emptyText: {
-    marginTop: vs(6),
-    textAlign: "center",
-    color: "#4B6B57",
-    fontSize: s(12),
-    lineHeight: vs(16),
-    marginBottom: vs(14),
   },
 });

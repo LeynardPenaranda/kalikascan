@@ -9,6 +9,15 @@ export type ConfidenceInfo = {
   border: string;
 } | null;
 
+export type FlorinMode = "plant" | "health";
+
+export type FlorinHealthContext = {
+  isHealthyBinary?: boolean | null;
+  isHealthyProbability?: number | null;
+  topDiseaseName?: string | null;
+  topDiseaseProbability?: number | null;
+};
+
 export type AuthStackParamList = {
   IntroScreen: undefined;
   SignInScreen: undefined;
@@ -21,13 +30,15 @@ export type AuthStackParamList = {
     plantName?: string | null;
     thumbnailUrl?: string | null;
     confidence?: ConfidenceInfo;
+    mode?: FlorinMode;
+    healthContext?: FlorinHealthContext;
   };
 
   PlantSearchResultsScreen: {
     initialQuery?: string;
   };
 
-  // ✅ Health flow (navigation-based)
+  //  Health flow (navigation-based)
   HealthCameraScreen: undefined;
 
   HealthScanningScreen: {

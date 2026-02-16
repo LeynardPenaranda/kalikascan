@@ -1,6 +1,7 @@
 import React, { FC } from "react";
 import { View, Text, Image, Pressable } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
+import { AppColors } from "../../styles/colors";
 
 const FLORIN_IMAGE = require("../../assets/ai/Florin.png");
 
@@ -25,7 +26,11 @@ const FlorinCard: FC<Props> = ({ onPressChat, styles }) => {
 
       <Pressable style={styles.primaryBtn} onPress={onPressChat}>
         <Text style={styles.primaryBtnText}>Ask Florin Now</Text>
-        <Ionicons name="chatbubble-ellipses" size={16} color="white" />
+        <Ionicons
+          name="chatbubble-ellipses"
+          size={16}
+          color={AppColors.button}
+        />
       </Pressable>
     </View>
   );
