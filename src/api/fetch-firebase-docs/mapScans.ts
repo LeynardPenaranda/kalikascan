@@ -86,6 +86,7 @@ export type CommentUserSnapshot = {
   role?: string;
   photoURL?: string;
 };
+
 export type MapScanReplyDoc = {
   id: string;
   uid: string;
@@ -102,6 +103,9 @@ export type MapScanCommentDoc = {
   user?: CommentUserSnapshot;
   repliesCount?: number;
 };
+
+const DEFAULT_AVATAR =
+  "https://res.cloudinary.com/dn2iechhl/image/upload/v1770614019/dnvu5qi7voondxp2zpmg.png";
 
 /** Helper: stable per-user key for "this scan result" */
 export function buildUniquePostKey(params: {
@@ -165,6 +169,54 @@ async function getUserSnapshot(uid: string): Promise<MapScanUserSnapshot> {
   };
 }
 
+/**
+ * ✅ NEW: Always use latest user doc for NEW comments/replies
+ * This fixes: "new comment still has old photo"
+ */
+async function getLatestCommentUserSnapshot(
+  uid: string,
+): Promise<CommentUserSnapshot> {
+  if (!uid) {
+    return {
+      uid: "unknown",
+      displayName: "Unknown",
+      email: "N/A",
+      role: "regular",
+      photoURL: DEFAULT_AVATAR,
+    };
+  }
+
+  const userRef = doc(db, "users", uid);
+  const snap = await getDoc(userRef);
+
+  if (!snap.exists()) {
+    return {
+      uid,
+      displayName: "Unknown",
+      email: "N/A",
+      role: "regular",
+      photoURL: DEFAULT_AVATAR,
+    };
+  }
+
+  const data = snap.data() as any;
+
+  const displayName =
+    String(data.displayName ?? data.username ?? "Unknown").trim() || "Unknown";
+
+  const photoURL =
+    String(data.photoURL ?? data.imageUrl ?? DEFAULT_AVATAR).trim() ||
+    DEFAULT_AVATAR;
+
+  const role =
+    String(data.role ?? (data.isExpert ? "expert" : "regular")).trim() ||
+    "regular";
+
+  const email = String(data.email ?? "N/A").trim() || "N/A";
+
+  return { uid, displayName, email, role, photoURL };
+}
+
 export async function saveMapScan(params: {
   uid: string;
   summary: PlantScanSummary;
@@ -186,7 +238,7 @@ export async function saveMapScan(params: {
 
   const userSnapshot = await getUserSnapshot(params.uid);
 
-  //  readable location
+  // readable location
   let readableLocation: string | null = null;
   try {
     const readable = await getReadableLocation(
@@ -198,8 +250,7 @@ export async function saveMapScan(params: {
     console.log("Failed to get readable location:", e);
   }
 
-  //  Expert posts are "already verified" by default:
-  // We store the expert’s snapshot in expertValidatedBy immediately.
+  // Expert posts are auto-verified by default
   const expertValidatedBy: ExpertSnapshot[] = [];
   if (userSnapshot.role === "expert") {
     const expertSnap = await getExpertSnapshot(params.uid);
@@ -224,8 +275,8 @@ export async function saveMapScan(params: {
     },
 
     likes: [],
-    expertValidatedBy, // auto-verified if expert posted
-    invalidatedByExpert: [], //  empty by default
+    expertValidatedBy,
+    invalidatedByExpert: [],
     comments: [],
     commentsCount: 0,
 
@@ -266,12 +317,12 @@ export async function fetchMapScans(): Promise<MapScanDoc[]> {
   }));
 }
 
-/** Add comment to a post */
+/**  FIXED: Add comment uses latest user snapshot (ignores params.user) */
 export async function addCommentToMapScan(params: {
   postId: string;
   uid: string;
   text: string;
-  user: CommentUserSnapshot;
+  user: CommentUserSnapshot; // kept for compatibility, ignored
 }) {
   const trimmed = params.text.trim();
   if (!trimmed) return;
@@ -279,26 +330,14 @@ export async function addCommentToMapScan(params: {
   if (!params.postId) throw new Error("Missing postId");
   if (!params.uid) throw new Error("Missing uid");
 
-  const DEFAULT_AVATAR =
-    "https://res.cloudinary.com/dn2iechhl/image/upload/v1770614019/dnvu5qi7voondxp2zpmg.png";
-
-  // Firestore-safe snapshot: never store undefined
-  const safeUser: CommentUserSnapshot = {
-    uid: params.user.uid ?? params.uid,
-    displayName: params.user.displayName ?? "Unknown",
-    email: params.user.email ?? "N/A",
-    role: (params.user.role as any) ?? "regular",
-
-    // IMPORTANT: always a string (no undefined)
-    photoURL: params.user.photoURL ?? DEFAULT_AVATAR,
-  };
+  const safeUser = await getLatestCommentUserSnapshot(params.uid);
 
   // 1) add comment to subcollection
   await addDoc(collection(db, "map_scans", params.postId, "comments"), {
     uid: params.uid,
     text: trimmed,
     user: safeUser,
-    createdAt: serverTimestamp(), // ✅ allowed in addDoc
+    createdAt: serverTimestamp(),
   });
 
   // 2) increment count in parent doc
@@ -314,7 +353,6 @@ export async function deleteCommentFromMapScan(params: {
 }) {
   if (!params.postId || !params.commentId) return;
 
-  // 1) read replies first (so we know how many)
   const repliesCol = collection(
     db,
     "map_scans",
@@ -327,7 +365,6 @@ export async function deleteCommentFromMapScan(params: {
   const repliesSnap = await getDocs(repliesCol);
   const repliesCount = repliesSnap.size;
 
-  // 2) delete all replies docs
   await Promise.all(
     repliesSnap.docs.map((d) =>
       deleteDoc(
@@ -344,24 +381,22 @@ export async function deleteCommentFromMapScan(params: {
     ),
   );
 
-  // 3) delete the comment doc
   await deleteDoc(
     doc(db, "map_scans", params.postId, "comments", params.commentId),
   );
 
-  // 4) decrement post commentsCount by (1 comment + repliesCount)
   await updateDoc(doc(db, "map_scans", params.postId), {
     commentsCount: increment(-(1 + repliesCount)),
   });
 }
 
-// Add reply comment
+/**  FIXED: Add reply uses latest user snapshot (ignores params.user) */
 export async function addReplyToComment(params: {
   postId: string;
   commentId: string;
   uid: string;
   text: string;
-  user: CommentUserSnapshot;
+  user: CommentUserSnapshot; // kept for compatibility, ignored
 }) {
   const trimmed = params.text.trim();
   if (!trimmed) return;
@@ -370,16 +405,7 @@ export async function addReplyToComment(params: {
   if (!params.commentId) throw new Error("Missing commentId");
   if (!params.uid) throw new Error("Missing uid");
 
-  const DEFAULT_AVATAR =
-    "https://res.cloudinary.com/dn2iechhl/image/upload/v1770614019/dnvu5qi7voondxp2zpmg.png";
-
-  const safeUser: CommentUserSnapshot = {
-    uid: params.user.uid ?? params.uid,
-    displayName: params.user.displayName ?? "Unknown",
-    email: params.user.email ?? "N/A",
-    role: (params.user.role as any) ?? "regular",
-    photoURL: params.user.photoURL ?? DEFAULT_AVATAR,
-  };
+  const safeUser = await getLatestCommentUserSnapshot(params.uid);
 
   // 1) add reply doc
   await addDoc(
@@ -405,13 +431,13 @@ export async function addReplyToComment(params: {
     { repliesCount: increment(1) },
   );
 
-  // ✅ 3) also count replies into post commentsCount
+  // 3) also count replies into post commentsCount
   await updateDoc(doc(db, "map_scans", params.postId), {
     commentsCount: increment(1),
   });
 }
 
-// Delete reply (optional, only if you need it)
+// Delete reply
 export async function deleteReplyFromComment(params: {
   postId: string;
   commentId: string;
@@ -431,13 +457,11 @@ export async function deleteReplyFromComment(params: {
     ),
   );
 
-  // 1) decrement repliesCount on comment doc
   await updateDoc(
     doc(db, "map_scans", params.postId, "comments", params.commentId),
     { repliesCount: increment(-1) },
   );
 
-  // 2) also decrement post commentsCount
   await updateDoc(doc(db, "map_scans", params.postId), {
     commentsCount: increment(-1),
   });
@@ -461,7 +485,7 @@ export async function toggleLikeMapScan(params: {
   });
 }
 
-/**  Toggle expert validate (adds/removes ExpertSnapshot) */
+/** Toggle expert validate */
 export async function toggleExpertValidate(params: {
   postId: string;
   expertUid: string;
@@ -483,7 +507,6 @@ export async function toggleExpertValidate(params: {
     ? removeSnapshot(validated, params.expertUid)
     : upsertSnapshot(validated, expertSnap);
 
-  //  if validating, remove this expert from invalidated list
   const nextInvalidated = removeSnapshot(invalidated, params.expertUid);
 
   await updateDoc(ref, {
@@ -492,7 +515,7 @@ export async function toggleExpertValidate(params: {
   });
 }
 
-/**  Toggle expert invalidate (adds/removes ExpertSnapshot) */
+/** Toggle expert invalidate */
 export async function toggleExpertInvalidate(params: {
   postId: string;
   expertUid: string;
@@ -516,7 +539,6 @@ export async function toggleExpertInvalidate(params: {
     ? removeSnapshot(invalidated, params.expertUid)
     : upsertSnapshot(invalidated, expertSnap);
 
-  // if invalidating, remove this expert from validated list
   const nextValidated = removeSnapshot(validated, params.expertUid);
 
   await updateDoc(ref, {
@@ -524,7 +546,8 @@ export async function toggleExpertInvalidate(params: {
     expertValidatedBy: nextValidated,
   });
 }
-// Delete Map Scan or Post in Map
+
+// Delete Map Scan by uniquePostKey
 export async function deleteMapScanByUniquePostKey(params: {
   uid: string;
   uniquePostKey: string;
@@ -562,7 +585,6 @@ export async function updateUserPhotoInMapScans(params: {
   const snap = await getDocs(q);
   if (snap.empty) return { updated: 0 };
 
-  // batch writes (500 limit per batch)
   let updated = 0;
   let batch = writeBatch(db);
   let opCount = 0;
@@ -593,7 +615,7 @@ export async function updateExpertPhotoInMapScans(params: {
   const { uid, newPhotoURL } = params;
 
   const col = collection(db, "map_scans");
-  const q = query(col, limit(200)); // or higher, but you already fetch 200
+  const q = query(col, limit(200));
 
   const snap = await getDocs(q);
   if (snap.empty) return { updated: 0 };

@@ -17,7 +17,7 @@ import {
 } from "react-native";
 import { AuthStackParamList } from "../../types/navigation";
 import { signOut } from "firebase/auth";
-import { auth } from "../../config/firebase";
+import { auth, db } from "../../config/firebase";
 import { useDispatch, useSelector } from "react-redux";
 import {
   clearUserData,
@@ -32,14 +32,12 @@ import UserBadge from "../../components/ui/UserBadge";
 import AppText from "../../components/ui/AppText";
 import { s, vs } from "react-native-size-matters";
 import {
-  FontAwesome,
   FontAwesome6,
   Ionicons,
   MaterialCommunityIcons,
 } from "@expo/vector-icons";
 import { formatDate } from "../../utils/formatDate";
 import { AppColors } from "../../styles/colors";
-
 import * as ImagePicker from "expo-image-picker";
 
 import {
@@ -51,9 +49,25 @@ import {
 import { uploadToCloudinaryUserProfile } from "../../api/cloudinary/cloudinaryProfile";
 import Avatar from "../../components/ui/Avatar";
 
-// helpers you created
-import { propagateUserSnapshotToMapScans } from "../../api/fetch-firebase-docs/mapScansProfileSync";
+import {
+  propagateUserSnapshotToMapScans,
+  propagateUserSnapshotToMapScanComments,
+} from "../../api/fetch-firebase-docs/mapScansProfileSync";
 import { updateUserDocProfile } from "../../api/fetch-firebase-docs/user/updateUserDocProfile";
+
+import { addDoc, collection, serverTimestamp } from "firebase/firestore";
+
+const DEFAULT_AVATAR =
+  "https://res.cloudinary.com/dn2iechhl/image/upload/v1770614019/dnvu5qi7voondxp2zpmg.png";
+
+function isIndexError(e: any) {
+  const msg = String(e?.message ?? e);
+  return (
+    msg.includes("requires a COLLECTION_GROUP") ||
+    msg.includes("requires an index") ||
+    msg.includes("COLLECTION_GROUP_ASC")
+  );
+}
 
 const ProfileScreen: FC = () => {
   const navigation = useNavigation<NavigationProp<AuthStackParamList>>();
@@ -72,7 +86,7 @@ const ProfileScreen: FC = () => {
     imageUrl ?? null,
   );
 
-  // ✅ NEW: screen-level loader (for "opening modal...")
+  // screen-level loader
   const [openingModal, setOpeningModal] = useState(false);
 
   // Photo modal state
@@ -86,8 +100,12 @@ const ProfileScreen: FC = () => {
   const [nameLoading, setNameLoading] = useState(false);
   const [draftName, setDraftName] = useState<string>(displayName ?? "");
 
+  // Expert application
+  const [expertApplying, setExpertApplying] = useState(false);
+
   const remaining = Math.max(0, PROFILE_PHOTO_MAX_UPLOADS - uploadCount);
-  const isExpert = role === "expert" ? "Expert" : "Explorer";
+  const isExpert = role === "expert";
+  const roleLabel = isExpert ? "Expert" : "Explorer";
 
   const avatarUri = useMemo(() => {
     return localImageUrl ?? imageUrl ?? null;
@@ -107,14 +125,13 @@ const ProfileScreen: FC = () => {
     }
   }, [uid]);
 
-  // ✅ UPDATED: show loader overlay while opening + loading meta
   const openPhotoModal = useCallback(async () => {
     if (!uid) return;
 
     setOpeningModal(true);
     try {
-      setPickerOpen(true); // open immediately
-      await loadProfilePhotos(); // fetch urls/count
+      setPickerOpen(true);
+      await loadProfilePhotos();
     } finally {
       setOpeningModal(false);
     }
@@ -124,10 +141,8 @@ const ProfileScreen: FC = () => {
     setPickerOpen(false);
   }, []);
 
-  // ✅ UPDATED: show loader overlay when opening name modal (small UX polish)
   const openNameModal = useCallback(() => {
     setOpeningModal(true);
-    // let the overlay render first (avoids flash / feels smoother)
     requestAnimationFrame(() => {
       setDraftName(displayName ?? "");
       setNameOpen(true);
@@ -139,6 +154,30 @@ const ProfileScreen: FC = () => {
     setNameOpen(false);
   }, []);
 
+  const trySyncComments = useCallback(
+    async (nextDisplayName: string, nextPhotoURL: string) => {
+      if (!uid) return;
+
+      const res = await propagateUserSnapshotToMapScanComments({
+        uid,
+        displayName: nextDisplayName || "Unknown",
+        photoURL: nextPhotoURL || DEFAULT_AVATAR,
+        role: (role ?? "regular") as "regular" | "expert",
+        email: email ?? "N/A",
+      });
+
+      if (!res.ok) {
+        Alert.alert(
+          "Profile updated",
+          `Profile updated but comment sync failed: ${res.message}`,
+        );
+        return;
+      }
+    },
+    [uid, role, email],
+  );
+
+  //  FULL FIXED
   const handlePickExisting = useCallback(
     async (url: string) => {
       if (!uid) return;
@@ -149,6 +188,7 @@ const ProfileScreen: FC = () => {
 
         await updateUserDocProfile({ uid, photoURL: url });
 
+        //  update post cards
         await propagateUserSnapshotToMapScans({
           uid,
           username: displayName ?? "Unknown",
@@ -156,9 +196,11 @@ const ProfileScreen: FC = () => {
           role: (role ?? "regular") as "regular" | "expert",
         });
 
+        //  non-blocking comment sync
+        await trySyncComments(displayName ?? "Unknown", url);
+
         setLocalImageUrl(url);
         dispatch(setImageUrl(url));
-
         closePhotoModal();
       } catch (e: any) {
         Alert.alert("Oops", e?.message ?? "Failed to update profile photo.");
@@ -166,9 +208,10 @@ const ProfileScreen: FC = () => {
         setPickerLoading(false);
       }
     },
-    [uid, closePhotoModal, dispatch, displayName, role],
+    [uid, closePhotoModal, dispatch, displayName, role, trySyncComments],
   );
 
+  //  FULL FIXED
   const handleUploadNew = useCallback(async () => {
     if (!uid) return;
 
@@ -209,12 +252,16 @@ const ProfileScreen: FC = () => {
 
       await updateUserDocProfile({ uid, photoURL: uploaded.secureUrl });
 
+      //  update post cards
       await propagateUserSnapshotToMapScans({
         uid,
         username: displayName ?? "Unknown",
         photoURL: uploaded.secureUrl,
         role: (role ?? "regular") as "regular" | "expert",
       });
+
+      //  non-blocking comment sync
+      await trySyncComments(displayName ?? "Unknown", uploaded.secureUrl);
 
       setLocalImageUrl(uploaded.secureUrl);
       dispatch(setImageUrl(uploaded.secureUrl));
@@ -243,8 +290,17 @@ const ProfileScreen: FC = () => {
     } finally {
       setPickerLoading(false);
     }
-  }, [uid, uploadCount, closePhotoModal, dispatch, displayName, role]);
+  }, [
+    uid,
+    uploadCount,
+    closePhotoModal,
+    dispatch,
+    displayName,
+    role,
+    trySyncComments,
+  ]);
 
+  //  FULL FIXED
   const handleSaveDisplayName = useCallback(async () => {
     if (!uid) return;
 
@@ -258,15 +314,20 @@ const ProfileScreen: FC = () => {
     try {
       await updateUserDocProfile({ uid, displayName: nextName });
 
+      const photoToUse = (localImageUrl ?? imageUrl ?? DEFAULT_AVATAR).trim();
+
+      //  update post cards
       await propagateUserSnapshotToMapScans({
         uid,
         username: nextName,
-        photoURL: (localImageUrl ?? imageUrl ?? "") as string,
+        photoURL: photoToUse,
         role: (role ?? "regular") as "regular" | "expert",
       });
 
-      dispatch(setDisplayNameRedux(nextName));
+      //  non-blocking comment sync
+      await trySyncComments(nextName, photoToUse);
 
+      dispatch(setDisplayNameRedux(nextName));
       Alert.alert("Updated", "Your display name has been updated.");
       closeNameModal();
     } catch (e: any) {
@@ -274,7 +335,62 @@ const ProfileScreen: FC = () => {
     } finally {
       setNameLoading(false);
     }
-  }, [uid, draftName, localImageUrl, imageUrl, role, dispatch, closeNameModal]);
+  }, [
+    uid,
+    draftName,
+    localImageUrl,
+    imageUrl,
+    role,
+    trySyncComments,
+    dispatch,
+    closeNameModal,
+  ]);
+
+  //  NEW: Apply for expert role (only for regular users)
+  const handleApplyForExpert = useCallback(async () => {
+    if (!uid) return;
+    if (isExpert) {
+      Alert.alert("You're already an Expert", "No action needed.");
+      return;
+    }
+
+    Alert.alert(
+      "Apply for Expert",
+      "Submit an application to become an Expert?",
+      [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: "Submit",
+          onPress: async () => {
+            setExpertApplying(true);
+            try {
+              // Store a simple request doc (no undefined fields)
+              await addDoc(collection(db, "expert_applications"), {
+                uid,
+                displayName: (displayName ?? "Unknown").trim() || "Unknown",
+                email: (email ?? "N/A").trim() || "N/A",
+                currentRole: "regular",
+                status: "pending",
+                createdAt: serverTimestamp(),
+              });
+
+              Alert.alert(
+                "Submitted",
+                "Your application has been submitted. Please wait for review.",
+              );
+            } catch (e: any) {
+              Alert.alert(
+                "Oops",
+                e?.message ?? "Failed to submit expert application.",
+              );
+            } finally {
+              setExpertApplying(false);
+            }
+          },
+        },
+      ],
+    );
+  }, [uid, isExpert, displayName, email]);
 
   const handleLogout = async () => {
     try {
@@ -300,7 +416,6 @@ const ProfileScreen: FC = () => {
 
   return (
     <ScrollView style={{ flex: 1 }} showsVerticalScrollIndicator={false}>
-      {/* ✅ LOADER OVERLAY (OPENING MODAL) */}
       {openingModal && (
         <View style={styles.openingOverlay}>
           <View style={styles.openingCard}>
@@ -310,7 +425,7 @@ const ProfileScreen: FC = () => {
         </View>
       )}
 
-      {/* CUSTOM HEADER */}
+      {/* Header */}
       <View style={{ position: "absolute", top: s(20), padding: s(20) }}>
         <TouchableOpacity onPress={() => navigation.goBack()}>
           <Ionicons name="chevron-back" size={30} color="black" />
@@ -377,10 +492,10 @@ const ProfileScreen: FC = () => {
                 <Text
                   style={[
                     styles.title,
-                    { color: role === "expert" ? "#0081dd" : "#569033" },
+                    { color: isExpert ? "#0081dd" : "#569033" },
                   ]}
                 >
-                  {isExpert}
+                  {roleLabel}
                 </Text>
               </View>
             </View>
@@ -412,7 +527,45 @@ const ProfileScreen: FC = () => {
           />
         </View>
 
-        {/* Support (unchanged) */}
+        {/*  NEW SETTING: Apply for Expert */}
+        <View style={styles.row}>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.title}>
+              {isExpert ? "Expert status" : "Apply for Expert role"}
+            </Text>
+            <Text style={styles.sub}>
+              {isExpert
+                ? "You are already an Expert."
+                : "Submit an application to become an Expert reviewer."}
+            </Text>
+          </View>
+
+          <TouchableOpacity
+            onPress={handleApplyForExpert}
+            disabled={isExpert || expertApplying}
+            style={[
+              styles.applyBtn,
+              (isExpert || expertApplying) && { opacity: 0.6 },
+            ]}
+          >
+            {expertApplying ? (
+              <ActivityIndicator color="white" />
+            ) : (
+              <>
+                <Ionicons
+                  name={isExpert ? "checkmark-circle" : "paper-plane-outline"}
+                  size={18}
+                  color="white"
+                />
+                <Text style={styles.applyBtnText}>
+                  {isExpert ? "Expert" : "Apply"}
+                </Text>
+              </>
+            )}
+          </TouchableOpacity>
+        </View>
+
+        {/* Support */}
         <View>
           <Text style={{ fontFamily: "Poppins-Bold", fontSize: 18 }}>
             Support
@@ -699,6 +852,22 @@ const styles = StyleSheet.create({
     gap: s(8),
   },
 
+  //  NEW: apply button
+  applyBtn: {
+    height: vs(40),
+    paddingHorizontal: s(12),
+    borderRadius: s(12),
+    backgroundColor: "#1DA1F2",
+    alignItems: "center",
+    justifyContent: "center",
+    flexDirection: "row",
+    gap: s(6),
+  },
+  applyBtnText: {
+    color: "white",
+    fontFamily: "Poppins-Bold",
+  },
+
   input: {
     marginTop: s(12),
     borderWidth: 1,
@@ -720,7 +889,6 @@ const styles = StyleSheet.create({
     gap: s(8),
   },
 
-  // ✅ NEW overlay styles
   openingOverlay: {
     position: "absolute",
     top: 0,

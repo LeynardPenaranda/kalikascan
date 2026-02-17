@@ -21,7 +21,7 @@ type Expert = {
   photoURL?: string;
   displayName?: string;
   email?: string;
-  role?: UserRole; // ✅ optional but helpful if you store it
+  role?: UserRole;
 };
 
 type Props = {
@@ -73,7 +73,13 @@ const ExpertsListModal: FC<Props> = ({
             data={list}
             keyExtractor={(item) => item.uid}
             showsVerticalScrollIndicator={false}
-            contentContainerStyle={{ paddingBottom: vs(12) }}
+            scrollEventThrottle={16}
+            decelerationRate="fast"
+            bounces
+            alwaysBounceVertical
+            overScrollMode="always"
+            contentContainerStyle={styles.listContent}
+            ListFooterComponent={<View style={{ height: vs(50) }} />}
             renderItem={({ item }) => (
               <View style={styles.item}>
                 <Image
@@ -82,7 +88,6 @@ const ExpertsListModal: FC<Props> = ({
                 />
 
                 <View style={{ flex: 1 }}>
-                  {/* ✅ Name row with UserBadge */}
                   <View style={styles.nameRow}>
                     <Text style={styles.name}>
                       {item.displayName ?? "Unknown"}
@@ -118,13 +123,13 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     bottom: 0,
-    maxHeight: "70%",
+    height: "50%",
     backgroundColor: "white",
     borderTopLeftRadius: s(18),
     borderTopRightRadius: s(18),
     paddingHorizontal: s(14),
     paddingTop: vs(12),
-    paddingBottom: vs(14),
+    paddingBottom: vs(24),
     ...Platform.select({
       android: { elevation: 10 },
       ios: {
@@ -148,6 +153,11 @@ const styles = StyleSheet.create({
     fontSize: vs(15),
     fontWeight: "700",
     color: "#111",
+  },
+
+  // ✅ paddingBottom 50 requested
+  listContent: {
+    paddingBottom: vs(50),
   },
 
   item: {

@@ -1,4 +1,4 @@
-import { FC, useEffect, useRef } from "react";
+import React, { FC, useEffect, useRef } from "react";
 import { StyleSheet, View, Text, ActivityIndicator } from "react-native";
 import AutoImageScroller from "./AutoImageScroller";
 import { vs } from "react-native-size-matters";
@@ -12,11 +12,23 @@ import type { RootState, AppDispatch } from "../../store/store";
 import { useNavigation } from "@react-navigation/native";
 import { AppColors } from "../../styles/colors";
 
+type Location = { latitude: number; longitude: number };
+
 interface Props {
   imagesUri: string[];
   imagesBase64: string[];
-  userLocation: { latitude: number; longitude: number };
+  userLocation: Location; // passed from previous screen/hook
 }
+
+const isValidLocation = (loc: any): loc is Location => {
+  return (
+    !!loc &&
+    typeof loc.latitude === "number" &&
+    Number.isFinite(loc.latitude) &&
+    typeof loc.longitude === "number" &&
+    Number.isFinite(loc.longitude)
+  );
+};
 
 const ScanningScreen: FC<Props> = ({
   imagesUri,
@@ -27,7 +39,7 @@ const ScanningScreen: FC<Props> = ({
   const navigation = useNavigation<any>();
 
   const { uid } = useSelector((s: RootState) => s.userSlice);
-  const { status, error, lastScan, activeRunId } = useSelector(
+  const { status, error, lastScan } = useSelector(
     (s: RootState) => s.scanImagesSlice,
   );
 
@@ -36,49 +48,74 @@ const ScanningScreen: FC<Props> = ({
     `${Date.now()}-${Math.random().toString(16).slice(2)}`,
   ).current;
 
+  // prevent double-trigger if deps change (location/images arriving slightly later)
+  const startedRef = useRef(false);
+
   useEffect(() => {
     const start = async () => {
+      if (startedRef.current) return;
+
       if (!uid) return;
       if (!imagesUri?.length) return;
 
+      // ✅ Guard location to avoid undefined lat/lng getting saved to Firestore
+      if (!isValidLocation(userLocation)) return;
+
+      startedRef.current = true;
+
       dispatch(resetScanState());
-      await dispatch(resetScanPersisted()).unwrap();
+
+      // unwrap so errors are caught here (optional)
+      try {
+        await dispatch(resetScanPersisted()).unwrap();
+      } catch {
+        // if reset fails, allow retry
+        startedRef.current = false;
+        return;
+      }
 
       dispatch(
         runPlantScan({
           uid,
           imagesUri,
-          location: userLocation,
-          runId: myRunId, //  pass runId
+          location: userLocation, // safe now
+          runId: myRunId,
         }),
       );
     };
 
     start();
-  }, [uid]);
+    // ✅ include everything you use
+  }, [uid, imagesUri, userLocation, dispatch, myRunId]);
 
   useEffect(() => {
-    //  only navigate if:
-    // 1) succeeded
-    // 2) the succeeded scan belongs to THIS runId
+    // only navigate if succeeded scan belongs to THIS run
     if (status === "succeeded" && lastScan?.runId === myRunId) {
       navigation.reset({
         index: 0,
         routes: [{ name: "ResultScreen" }],
       });
     }
-  }, [status, lastScan?.runId]);
+  }, [status, lastScan?.runId, myRunId, navigation]);
+
+  // nicer message while waiting for location/images
+  const waitingForLocation = !isValidLocation(userLocation);
+  const waitingForImages = !imagesUri?.length;
 
   return (
     <View style={styles.container}>
       <View style={styles.scrollerContainer}>
-        <AutoImageScroller images={imagesUri} />
+        <AutoImageScroller images={imagesUri ?? []} />
       </View>
 
       <View style={styles.messageContainer}>
         <Text style={styles.title}>Scanning your plants...</Text>
 
-        {status === "loading" ? (
+        {waitingForImages ? (
+          <Text style={styles.subtitle}>Preparing photos...</Text>
+        ) : waitingForLocation ? (
+          <Text style={styles.subtitle}>Getting your location...</Text>
+        ) : status === "loading" ? (
           <>
             <ActivityIndicator size="large" color="white" />
             <Text style={styles.subtitle}>We're scanning your photo 🌿</Text>
@@ -92,8 +129,8 @@ const ScanningScreen: FC<Props> = ({
 
       <View style={styles.footer}>
         <Text style={styles.footerText}>
-          Hold tight! We're analyzing {imagesBase64.length}{" "}
-          {imagesBase64.length === 1 ? "photo" : "photos"} 🌿
+          Hold tight! We're analyzing {imagesBase64?.length ?? 0}{" "}
+          {(imagesBase64?.length ?? 0) === 1 ? "photo" : "photos"} 🌿
         </Text>
         <Text style={styles.footerSubText}>This may take a few seconds...</Text>
       </View>
@@ -102,7 +139,11 @@ const ScanningScreen: FC<Props> = ({
 };
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: "#72ac51", paddingHorizontal: 16 },
+  container: {
+    flex: 1,
+    backgroundColor: "#72ac51",
+    paddingHorizontal: 16,
+  },
   scrollerContainer: { flex: 1, marginBottom: vs(20) },
   messageContainer: { alignItems: "center", marginBottom: vs(20) },
   title: {
@@ -131,8 +172,14 @@ const styles = StyleSheet.create({
     color: "#555",
     marginTop: 4,
     textAlign: "center",
+    fontFamily: "Poppins-Regular",
   },
-  footerText: { fontSize: 16, fontWeight: "600", color: "#333" },
+  footerText: {
+    fontSize: 16,
+    fontWeight: "600",
+    color: "#333",
+    fontFamily: "Poppins-SemiBold",
+  },
 });
 
 export default ScanningScreen;
