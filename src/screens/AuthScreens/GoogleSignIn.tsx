@@ -1,4 +1,4 @@
-import { FC, useState } from "react";
+import { FC, useMemo, useState } from "react";
 import {
   StyleSheet,
   View,
@@ -6,6 +6,7 @@ import {
   TouchableOpacity,
   ActivityIndicator,
   Image,
+  Alert,
 } from "react-native";
 import { s, vs } from "react-native-size-matters";
 import { GoogleSignin } from "@react-native-google-signin/google-signin";
@@ -18,53 +19,36 @@ import {
   createUserDocumentIfNotExists,
   getUserDocument,
 } from "../../api/fetch-firebase-docs/getUserDocument";
+import { markUserActive } from "../../api/fetch-firebase-docs/user/updateUserDocProfile";
 
 interface Props {
   title?: string;
 }
 
-GoogleSignin.configure({
-  webClientId:
-    "305535942522-8r818450geemiru950vdh7k9fm8muejn.apps.googleusercontent.com",
-});
+/**
+ *  Configure once.
+ * If this file is imported multiple times, configure may run repeatedly.
+ * This guard prevents duplicate config.
+ */
+let _googleConfigured = false;
+function ensureGoogleConfigured() {
+  if (_googleConfigured) return;
+  GoogleSignin.configure({
+    webClientId:
+      "305535942522-8r818450geemiru950vdh7k9fm8muejn.apps.googleusercontent.com",
+  });
+  _googleConfigured = true;
+}
 
 const CustomGoogleButton: FC<Props> = ({ title = "Sign in with Google" }) => {
   const [isLoading, setIsLoading] = useState(false);
   const dispatch = useDispatch();
 
-  // const signIn = async () => {
-  //   try {
-  //     setIsLoading(true);
-
-  //     await GoogleSignin.hasPlayServices({
-  //       showPlayServicesUpdateDialog: true,
-  //     });
-
-  //     const signInResult = await GoogleSignin.signIn();
-  //     //@ts-ignore
-  //     const idToken = signInResult.idToken || signInResult?.data?.idToken;
-  //     if (!idToken) throw new Error("No ID token found");
-
-  //     const credential = GoogleAuthProvider.credential(idToken);
-  //     const userCredential = await signInWithCredential(auth, credential);
-
-  //     const user = userCredential.user;
-  //     const userData = {
-  //       uid: user.uid,
-  //       email: user.email,
-  //       displayName: user.displayName,
-  //       imageUrl: user.photoURL,
-  //       creationTime: user.metadata.creationTime,
-  //     };
-  //     dispatch(setUserData(userData));
-
-  //     console.log("Google user signed in:", userData);
-  //   } catch (error) {
-  //     console.log("Google Sign-In error:", error);
-  //   } finally {
-  //     setIsLoading(false);
-  //   }
-  // };
+  // ensure configuration runs once
+  useMemo(() => {
+    ensureGoogleConfigured();
+    return null;
+  }, []);
 
   const signIn = async () => {
     try {
@@ -75,20 +59,37 @@ const CustomGoogleButton: FC<Props> = ({ title = "Sign in with Google" }) => {
       });
 
       const signInResult = await GoogleSignin.signIn();
-      //@ts-ignore
-      const idToken = signInResult.idToken || signInResult?.data?.idToken;
+
+      //  token extraction: different versions return idToken differently
+      const idToken =
+        // @ts-ignore
+        signInResult?.idToken || signInResult?.data?.idToken || null;
+
       if (!idToken) throw new Error("No ID token found");
 
+      //  Firebase sign-in
       const credential = GoogleAuthProvider.credential(idToken);
       const userCredential = await signInWithCredential(auth, credential);
 
-      // ✅ Ensure Firestore doc exists
+      //  Ensure Firestore user doc exists (admin fields, role, counters, etc.)
       await createUserDocumentIfNotExists(userCredential.user);
 
-      // ✅ Fetch Firestore doc
+      //  Mark active for admin dashboard (Active users today)
+      await markUserActive(userCredential.user.uid);
+
+      //  Fetch Firestore doc
       const firestoreUser = await getUserDocument(userCredential.user.uid);
 
-      // ✅ Dispatch user with role
+      //  Optional: if you store banned in Firestore, block here
+      if ((firestoreUser as any)?.banned) {
+        Alert.alert(
+          "Account disabled",
+          "This account has been disabled by an admin. Please contact support if you think this is a mistake.",
+        );
+        return;
+      }
+
+      //  Dispatch user with role
       dispatch(
         setUserData({
           uid: firestoreUser?.uid || userCredential.user.uid,
@@ -97,20 +98,31 @@ const CustomGoogleButton: FC<Props> = ({ title = "Sign in with Google" }) => {
             firestoreUser?.displayName || userCredential.user.displayName,
           imageUrl: firestoreUser?.photoURL || userCredential.user.photoURL,
           creationTime:
-            firestoreUser?.createdAt?.toDate?.()?.toISOString() || // Firestore timestamp
-            userCredential.user.metadata.creationTime || // already string
-            new Date().toISOString(), // fallback if undefined
-          role: firestoreUser?.role || "regular",
+            // Firestore timestamp -> ISO
+            // @ts-ignore
+            firestoreUser?.createdAt?.toDate?.()?.toISOString?.() ||
+            userCredential.user.metadata.creationTime ||
+            new Date().toISOString(),
+          role: (firestoreUser as any)?.role || "regular",
         }),
       );
+    } catch (error: any) {
+      //  friendly errors (optional)
+      const code = String(error?.code ?? "");
+      const msg = String(error?.message ?? "");
 
-      // console.log("Google user signed in:", firestoreUser);
-    } catch (error) {
+      if (code.includes("SIGN_IN_CANCELLED") || msg.includes("cancel")) {
+        // user cancelled, no need to scare them
+        return;
+      }
+
       console.log("Google Sign-In error:", error);
+      Alert.alert("Google Sign-in failed", "Please try again.");
     } finally {
       setIsLoading(false);
     }
   };
+
   return (
     <TouchableOpacity
       style={[styles.button, isLoading && styles.disabledButton]}
@@ -123,7 +135,7 @@ const CustomGoogleButton: FC<Props> = ({ title = "Sign in with Google" }) => {
       ) : (
         <View style={styles.content}>
           <Image
-            source={require("../../assets/images/Google.png")} // Add Google logo in your assets
+            source={require("../../assets/images/Google.png")}
             style={styles.logo}
           />
           <Text style={styles.text}>{title}</Text>
@@ -136,11 +148,11 @@ const CustomGoogleButton: FC<Props> = ({ title = "Sign in with Google" }) => {
 const styles = StyleSheet.create({
   button: {
     width: "100%",
-    height: vs(56), // same as AppButton
+    height: vs(56),
     borderRadius: vs(10),
     backgroundColor: "#fff",
     borderWidth: 2,
-    borderColor: AppColors.button, // same green as AppButton
+    borderColor: AppColors.button,
     alignItems: "center",
     justifyContent: "center",
     marginTop: 10,

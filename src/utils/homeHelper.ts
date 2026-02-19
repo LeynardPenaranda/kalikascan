@@ -7,16 +7,32 @@ export function getDayPeriodNow(date = new Date()): DayPeriod {
   const h = date.getHours();
   if (h >= 5 && h < 12) return "morning";
   if (h >= 12 && h < 17) return "afternoon";
-  if (h >= 17 && h < 18) return "evening";
+  if (h >= 17 && h < 19) return "evening"; // extend a bit for nicer UX
   return "night";
 }
 
+/**
+ * Greeting label stays natural English:
+ * We still say "Good evening" even at night,
+ * but emoji changes based on time.
+ */
 export function getGreetingNow(date = new Date()) {
   const period = getDayPeriodNow(date);
-  if (period === "morning") return { label: "Good morning", emoji: "🌤️" };
-  if (period === "afternoon") return { label: "Good afternoon", emoji: "☀️" };
-  // evening + night -> keep your greeting simple
-  return { label: "Good evening", emoji: "🌅" };
+
+  switch (period) {
+    case "morning":
+      return { label: "Good morning", emoji: "🌤️" };
+
+    case "afternoon":
+      return { label: "Good afternoon", emoji: "☀️" };
+
+    case "evening":
+      return { label: "Good evening", emoji: "🌇" }; // sunset
+
+    case "night":
+    default:
+      return { label: "Good evening", emoji: "🌙" }; // night
+  }
 }
 
 export function getHeaderSubtitleNow(date = new Date()) {
@@ -30,11 +46,11 @@ export function getHeaderSubtitleNow(date = new Date()) {
       return "Ready to scan this afternoon? Keep the plant steady for a sharper shot 📸";
 
     case "evening":
-      return "Perfect time before sunset — try scanning your plant now 🌅";
+      return "Golden hour is perfect for scanning — colors look more natural 🌇";
 
     case "night":
     default:
-      return "Scanning at night? Turn on a bright light for best results 💡";
+      return "Scanning at night? Use a bright white light for best accuracy 💡";
   }
 }
 

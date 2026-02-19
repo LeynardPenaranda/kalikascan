@@ -1,3 +1,4 @@
+// api/fetch-firebase-docs/mapScans.ts
 import { db } from "../../config/firebase";
 import {
   addDoc,
@@ -14,14 +15,14 @@ import {
   increment,
   getDoc,
   where,
-  deleteDoc,
   writeBatch,
 } from "firebase/firestore";
+
 import type { PlantScanSummary } from "../../utils/plantIdSummary";
 import { getReadableLocation } from "../../utils/getReadableLocation";
-import { PlantIdTopSuggestion } from "../../types/plantId";
+import { DEFAULT_AVATAR } from "../../constants/defaultAvatar";
 
-/** ✅ Comment inside the post doc */
+/**  Comment inside the post doc */
 export type MapScanComment = {
   uid: string;
   text: string;
@@ -37,10 +38,10 @@ export type MapScanUserSnapshot = {
 };
 
 export type ExpertSnapshot = {
-  uid: string; // ✅ required for toggling
+  uid: string;
   displayName: string;
   photoURL: string;
-  role: UserRole; // should be "expert"
+  role: UserRole;
   email: string;
 };
 
@@ -66,7 +67,6 @@ export type MapScanDoc = {
 
   likes: string[];
 
-  // arrays store expert snapshots
   expertValidatedBy: ExpertSnapshot[];
   invalidatedByExpert: ExpertSnapshot[];
 
@@ -74,9 +74,16 @@ export type MapScanDoc = {
   commentsCount: number;
 
   userSnapshot?: MapScanUserSnapshot;
-  rawSummary?: {
-    topSuggestion?: PlantIdTopSuggestion;
-  };
+  rawSummary?: PlantScanSummary;
+
+  //  moderation (optional)
+  removed?: boolean;
+  removedBy?: string;
+  removedAt?: any;
+  removeReason?: string;
+
+  //  admin helpers
+  createdDay?: string; // YYYY-MM-DD
 };
 
 export type CommentUserSnapshot = {
@@ -93,19 +100,67 @@ export type MapScanReplyDoc = {
   text: string;
   createdAt?: any;
   user?: CommentUserSnapshot;
+
+  removed?: boolean;
+  removedBy?: string;
+  removedAt?: any;
+  removeReason?: string;
 };
 
 export type MapScanCommentDoc = {
   id: string;
   uid: string;
   text: string;
-  createdAt?: any; // Firestore Timestamp
+  createdAt?: any;
   user?: CommentUserSnapshot;
   repliesCount?: number;
+
+  removed?: boolean;
+  removedBy?: string;
+  removedAt?: any;
+  removeReason?: string;
 };
 
-const DEFAULT_AVATAR =
-  "https://res.cloudinary.com/dn2iechhl/image/upload/v1770614019/dnvu5qi7voondxp2zpmg.png";
+function dayKeyNow() {
+  return new Date().toISOString().slice(0, 10);
+}
+
+/**
+ *  Firestore DOES NOT allow `undefined` anywhere in an object.
+ * This removes undefined recursively (including in arrays).
+ */
+function stripUndefined<T>(input: T): T {
+  if (input === null) return input;
+  if (input === undefined) return input;
+
+  if (Array.isArray(input)) {
+    return input
+      .filter((x) => x !== undefined)
+      .map((x) => stripUndefined(x)) as any;
+  }
+
+  if (typeof input === "object") {
+    const out: any = {};
+    for (const [k, v] of Object.entries(input as any)) {
+      if (v === undefined) continue;
+      out[k] = stripUndefined(v);
+    }
+    return out;
+  }
+
+  return input;
+}
+
+/**  Analytics doc refs (prevents invalid odd-segment doc paths) */
+function globalAnalyticsRef() {
+  // analytics/global
+  return doc(db, "analytics", "global");
+}
+
+function dailyAnalyticsRef(day: string) {
+  //  analytics/global/daily/{YYYY-MM-DD}
+  return doc(db, "analytics", "global", "daily", day);
+}
 
 /** Helper: stable per-user key for "this scan result" */
 export function buildUniquePostKey(params: {
@@ -169,10 +224,7 @@ async function getUserSnapshot(uid: string): Promise<MapScanUserSnapshot> {
   };
 }
 
-/**
- * ✅ NEW: Always use latest user doc for NEW comments/replies
- * This fixes: "new comment still has old photo"
- */
+/** Always use latest user doc for NEW comments/replies */
 async function getLatestCommentUserSnapshot(
   uid: string,
 ): Promise<CommentUserSnapshot> {
@@ -217,16 +269,20 @@ async function getLatestCommentUserSnapshot(
   return { uid, displayName, email, role, photoURL };
 }
 
+/**
+ *  SAVE POST + analytics + user counters (admin needs totals)
+ */
 export async function saveMapScan(params: {
   uid: string;
   summary: PlantScanSummary;
   location: { latitude: number; longitude: number };
   caption: string;
-  barangay?: string;
-  purok?: string;
+  detailedAddress: string; // required
 }) {
+  if (!params.uid) throw new Error("Missing uid");
+
   const ref = collection(db, "map_scans");
-  const top = params.summary.topSuggestion;
+  const top = params.summary?.topSuggestion;
 
   const uniquePostKey = buildUniquePostKey({
     uid: params.uid,
@@ -238,7 +294,7 @@ export async function saveMapScan(params: {
 
   const userSnapshot = await getUserSnapshot(params.uid);
 
-  // readable location
+  // reverse geocode
   let readableLocation: string | null = null;
   try {
     const readable = await getReadableLocation(
@@ -250,28 +306,37 @@ export async function saveMapScan(params: {
     console.log("Failed to get readable location:", e);
   }
 
-  // Expert posts are auto-verified by default
+  const detailed = params.detailedAddress.trim();
+  if (!detailed) throw new Error("Detailed address is required.");
+
+  // Expert posts auto-verified
   const expertValidatedBy: ExpertSnapshot[] = [];
   if (userSnapshot.role === "expert") {
     const expertSnap = await getExpertSnapshot(params.uid);
     expertValidatedBy.push(expertSnap);
   }
 
-  const docRef = await addDoc(ref, {
+  const batch = writeBatch(db);
+  const postDocRef = doc(ref); // create id first
+  const today = dayKeyNow();
+
+  //  Build payload, then strip undefined deeply
+  const rawPostPayload = {
     uid: params.uid,
     uniquePostKey,
     caption: params.caption,
     createdAt: serverTimestamp(),
+    createdDay: today,
+
     location: params.location,
     readableLocation,
-    barangay: params.barangay?.trim() ? params.barangay.trim() : null,
-    purok: params.purok?.trim() ? params.purok.trim() : null,
+    detailedAddress: detailed,
 
     plant: {
       scientificName: top?.name ?? "Unknown",
       commonNames: top?.common_names ?? [],
       description: top?.description ?? "",
-      imageUrls: params.summary.imageUrls ?? [],
+      imageUrls: params.summary?.imageUrls ?? [],
     },
 
     likes: [],
@@ -281,10 +346,56 @@ export async function saveMapScan(params: {
     commentsCount: 0,
 
     userSnapshot,
-    rawSummary: params.summary,
-  });
 
-  return docRef.id;
+    // ⚠️ may contain undefined deep fields → must sanitize
+    rawSummary: params.summary,
+
+    removed: false,
+  };
+
+  const postPayload = stripUndefined(rawPostPayload);
+
+  batch.set(postDocRef, postPayload);
+
+  //  analytics counters for dashboard
+  batch.set(
+    globalAnalyticsRef(),
+    {
+      totalMapPosts: increment(1),
+      lastMapPostAt: serverTimestamp(),
+    },
+    { merge: true },
+  );
+
+  //  daily counters: analytics/global/daily/{YYYY-MM-DD}
+  batch.set(
+    dailyAnalyticsRef(today),
+    {
+      mapPosts: increment(1),
+      lastUpdatedAt: serverTimestamp(),
+    },
+    { merge: true },
+  );
+
+  //  per-user counter for admin “user activity”
+  batch.set(
+    doc(db, "users", params.uid),
+    {
+      postCount: increment(1),
+      lastActiveAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    },
+    { merge: true },
+  );
+
+  try {
+    await batch.commit();
+  } catch (e: any) {
+    console.log("[saveMapScan] batch commit failed:", e?.message ?? e);
+    throw e;
+  }
+
+  return postDocRef.id;
 }
 
 /** Check if user already posted this scan (fast query) */
@@ -317,12 +428,12 @@ export async function fetchMapScans(): Promise<MapScanDoc[]> {
   }));
 }
 
-/**  FIXED: Add comment uses latest user snapshot (ignores params.user) */
+/** Add comment */
 export async function addCommentToMapScan(params: {
   postId: string;
   uid: string;
   text: string;
-  user: CommentUserSnapshot; // kept for compatibility, ignored
+  user: CommentUserSnapshot; // ignored
 }) {
   const trimmed = params.text.trim();
   if (!trimmed) return;
@@ -332,120 +443,45 @@ export async function addCommentToMapScan(params: {
 
   const safeUser = await getLatestCommentUserSnapshot(params.uid);
 
-  // 1) add comment to subcollection
   await addDoc(collection(db, "map_scans", params.postId, "comments"), {
     uid: params.uid,
     text: trimmed,
-    user: safeUser,
+    user: stripUndefined(safeUser),
     createdAt: serverTimestamp(),
+    removed: false,
   });
 
-  // 2) increment count in parent doc
   await updateDoc(doc(db, "map_scans", params.postId), {
     commentsCount: increment(1),
   });
 }
 
-// Delete Comment
-export async function deleteCommentFromMapScan(params: {
+/**  Admin-friendly: “remove harmful advice/spam” without hard delete */
+export async function softRemoveComment(params: {
   postId: string;
   commentId: string;
+  adminUid: string;
+  reason: "harmful_advice" | "spam" | "other";
 }) {
-  if (!params.postId || !params.commentId) return;
-
-  const repliesCol = collection(
-    db,
-    "map_scans",
-    params.postId,
-    "comments",
-    params.commentId,
-    "replies",
-  );
-
-  const repliesSnap = await getDocs(repliesCol);
-  const repliesCount = repliesSnap.size;
-
-  await Promise.all(
-    repliesSnap.docs.map((d) =>
-      deleteDoc(
-        doc(
-          db,
-          "map_scans",
-          params.postId,
-          "comments",
-          params.commentId,
-          "replies",
-          d.id,
-        ),
-      ),
-    ),
-  );
-
-  await deleteDoc(
-    doc(db, "map_scans", params.postId, "comments", params.commentId),
-  );
-
-  await updateDoc(doc(db, "map_scans", params.postId), {
-    commentsCount: increment(-(1 + repliesCount)),
-  });
-}
-
-/**  FIXED: Add reply uses latest user snapshot (ignores params.user) */
-export async function addReplyToComment(params: {
-  postId: string;
-  commentId: string;
-  uid: string;
-  text: string;
-  user: CommentUserSnapshot; // kept for compatibility, ignored
-}) {
-  const trimmed = params.text.trim();
-  if (!trimmed) return;
-
-  if (!params.postId) throw new Error("Missing postId");
-  if (!params.commentId) throw new Error("Missing commentId");
-  if (!params.uid) throw new Error("Missing uid");
-
-  const safeUser = await getLatestCommentUserSnapshot(params.uid);
-
-  // 1) add reply doc
-  await addDoc(
-    collection(
-      db,
-      "map_scans",
-      params.postId,
-      "comments",
-      params.commentId,
-      "replies",
-    ),
-    {
-      uid: params.uid,
-      text: trimmed,
-      user: safeUser,
-      createdAt: serverTimestamp(),
-    },
-  );
-
-  // 2) increment repliesCount on comment doc
   await updateDoc(
     doc(db, "map_scans", params.postId, "comments", params.commentId),
-    { repliesCount: increment(1) },
+    {
+      removed: true,
+      removedBy: params.adminUid,
+      removedAt: serverTimestamp(),
+      removeReason: params.reason,
+    },
   );
-
-  // 3) also count replies into post commentsCount
-  await updateDoc(doc(db, "map_scans", params.postId), {
-    commentsCount: increment(1),
-  });
 }
 
-// Delete reply
-export async function deleteReplyFromComment(params: {
+export async function softRemoveReply(params: {
   postId: string;
   commentId: string;
   replyId: string;
+  adminUid: string;
+  reason: "harmful_advice" | "spam" | "other";
 }) {
-  if (!params.postId || !params.commentId || !params.replyId) return;
-
-  await deleteDoc(
+  await updateDoc(
     doc(
       db,
       "map_scans",
@@ -455,16 +491,102 @@ export async function deleteReplyFromComment(params: {
       "replies",
       params.replyId,
     ),
+    {
+      removed: true,
+      removedBy: params.adminUid,
+      removedAt: serverTimestamp(),
+      removeReason: params.reason,
+    },
+  );
+}
+
+/**
+ *  Deep delete (client-side). Best in Next.js Admin API later.
+ */
+export async function deleteMapScanDeep(params: {
+  postId: string;
+  ownerUid: string; // post author uid
+}) {
+  const postRef = doc(db, "map_scans", params.postId);
+
+  const postSnap = await getDoc(postRef);
+  const postData: any = postSnap.exists() ? postSnap.data() : null;
+
+  const createdDay: string | null =
+    typeof postData?.createdDay === "string"
+      ? postData.createdDay
+      : (() => {
+          const ts = postData?.createdAt;
+          const d = typeof ts?.toDate === "function" ? ts.toDate() : null;
+          return d ? d.toISOString().slice(0, 10) : null;
+        })();
+
+  const commentsSnap = await getDocs(
+    collection(db, "map_scans", params.postId, "comments"),
   );
 
-  await updateDoc(
-    doc(db, "map_scans", params.postId, "comments", params.commentId),
-    { repliesCount: increment(-1) },
+  let batch = writeBatch(db);
+  let opCount = 0;
+
+  for (const c of commentsSnap.docs) {
+    const commentId = c.id;
+
+    const repliesSnap = await getDocs(
+      collection(
+        db,
+        "map_scans",
+        params.postId,
+        "comments",
+        commentId,
+        "replies",
+      ),
+    );
+
+    for (const r of repliesSnap.docs) {
+      batch.delete(r.ref);
+      opCount++;
+      if (opCount >= 450) {
+        await batch.commit();
+        batch = writeBatch(db);
+        opCount = 0;
+      }
+    }
+
+    batch.delete(c.ref);
+    opCount++;
+    if (opCount >= 450) {
+      await batch.commit();
+      batch = writeBatch(db);
+      opCount = 0;
+    }
+  }
+
+  batch.delete(postRef);
+
+  //  analytics counters
+  batch.set(
+    globalAnalyticsRef(),
+    { totalMapPosts: increment(-1) },
+    { merge: true },
   );
 
-  await updateDoc(doc(db, "map_scans", params.postId), {
-    commentsCount: increment(-1),
-  });
+  if (createdDay) {
+    batch.set(
+      dailyAnalyticsRef(createdDay),
+      { mapPosts: increment(-1), lastUpdatedAt: serverTimestamp() },
+      { merge: true },
+    );
+  }
+
+  //  per-user counter
+  batch.set(
+    doc(db, "users", params.ownerUid),
+    { postCount: increment(-1), updatedAt: serverTimestamp() },
+    { merge: true },
+  );
+
+  await batch.commit();
+  return { ok: true };
 }
 
 /** Toggle like */
@@ -545,127 +667,4 @@ export async function toggleExpertInvalidate(params: {
     invalidatedByExpert: nextInvalidated,
     expertValidatedBy: nextValidated,
   });
-}
-
-// Delete Map Scan by uniquePostKey
-export async function deleteMapScanByUniquePostKey(params: {
-  uid: string;
-  uniquePostKey: string;
-}) {
-  const { uid, uniquePostKey } = params;
-
-  const col = collection(db, "map_scans");
-
-  const q = query(
-    col,
-    where("uid", "==", uid),
-    where("uniquePostKey", "==", uniquePostKey),
-  );
-
-  const snap = await getDocs(q);
-
-  if (snap.empty) return { status: "NOT_FOUND" as const, deleted: 0 };
-
-  await Promise.all(
-    snap.docs.map((d) => deleteDoc(doc(db, "map_scans", d.id))),
-  );
-
-  return { status: "DELETED" as const, deleted: snap.size };
-}
-
-export async function updateUserPhotoInMapScans(params: {
-  uid: string;
-  newPhotoURL: string;
-}) {
-  const { uid, newPhotoURL } = params;
-
-  const col = collection(db, "map_scans");
-  const q = query(col, where("uid", "==", uid));
-
-  const snap = await getDocs(q);
-  if (snap.empty) return { updated: 0 };
-
-  let updated = 0;
-  let batch = writeBatch(db);
-  let opCount = 0;
-
-  for (const d of snap.docs) {
-    batch.update(d.ref, {
-      "userSnapshot.photoURL": newPhotoURL,
-    });
-    updated++;
-    opCount++;
-
-    if (opCount >= 450) {
-      await batch.commit();
-      batch = writeBatch(db);
-      opCount = 0;
-    }
-  }
-
-  if (opCount > 0) await batch.commit();
-
-  return { updated };
-}
-
-export async function updateExpertPhotoInMapScans(params: {
-  uid: string;
-  newPhotoURL: string;
-}) {
-  const { uid, newPhotoURL } = params;
-
-  const col = collection(db, "map_scans");
-  const q = query(col, limit(200));
-
-  const snap = await getDocs(q);
-  if (snap.empty) return { updated: 0 };
-
-  let updated = 0;
-  let batch = writeBatch(db);
-  let opCount = 0;
-
-  for (const docSnap of snap.docs) {
-    const data = docSnap.data() as any;
-
-    const validated: any[] = data.expertValidatedBy ?? [];
-    const invalidated: any[] = data.invalidatedByExpert ?? [];
-
-    let changed = false;
-
-    const nextValidated = validated.map((x) => {
-      if (x?.uid === uid && x.photoURL !== newPhotoURL) {
-        changed = true;
-        return { ...x, photoURL: newPhotoURL };
-      }
-      return x;
-    });
-
-    const nextInvalidated = invalidated.map((x) => {
-      if (x?.uid === uid && x.photoURL !== newPhotoURL) {
-        changed = true;
-        return { ...x, photoURL: newPhotoURL };
-      }
-      return x;
-    });
-
-    if (!changed) continue;
-
-    batch.update(docSnap.ref, {
-      expertValidatedBy: nextValidated,
-      invalidatedByExpert: nextInvalidated,
-    });
-
-    updated++;
-    opCount++;
-
-    if (opCount >= 450) {
-      await batch.commit();
-      batch = writeBatch(db);
-      opCount = 0;
-    }
-  }
-
-  if (opCount > 0) await batch.commit();
-
-  return { updated };
 }

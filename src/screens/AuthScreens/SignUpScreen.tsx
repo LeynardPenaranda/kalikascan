@@ -3,7 +3,6 @@ import { StyleSheet, View, Text, ScrollView, Pressable } from "react-native";
 import { s } from "react-native-size-matters";
 import AppheaderText from "../../components/ui/AppheaderText";
 import AppText from "../../components/ui/AppText";
-import AppInput from "../../components/ui/AppInput";
 import { CloseEyeIcon, OpenEyeIcon } from "../../assets/icons/icons";
 import { AppColors } from "../../styles/colors";
 import AppButton from "../../components/ui/AppButton";
@@ -23,6 +22,7 @@ import {
   getUserDocument,
 } from "../../api/fetch-firebase-docs/getUserDocument";
 import CustomGoogleButton from "./GoogleSignIn";
+import { markUserActive } from "../../api/fetch-firebase-docs/user/updateUserDocProfile";
 
 const signUpSchema = yup
   .object({
@@ -49,34 +49,58 @@ const signUpSchema = yup
 
 interface Props {}
 
-const SignUpScreen: FC<Props> = (props) => {
+const SignUpScreen: FC<Props> = () => {
   const navigation = useNavigation<NavigationProp<AuthStackParamList>>();
   const [isOpenEye, setIsOpenEye] = useState(true);
   const [isLoading, setIsLoading] = useState(false);
   const { showAlert } = useAlert();
   const dispatch = useDispatch();
+
   const { control, handleSubmit } = useForm({
     resolver: yupResolver(signUpSchema),
+    defaultValues: { username: "", email: "", password: "" },
   });
 
   const SignUpSaved = async (formData: any) => {
     try {
       setIsLoading(true);
+
+      const email = String(formData?.email ?? "").trim();
+      const password = String(formData?.password ?? "");
+      const username = String(formData?.username ?? "").trim();
+
       const userCredential = await createUserWithEmailAndPassword(
         auth,
-        formData.email,
-        formData.password,
+        email,
+        password,
       );
 
-      await updateProfile(userCredential.user, {
-        displayName: formData.username,
-      });
+      // ✅ update firebase auth displayName
+      if (username) {
+        await updateProfile(userCredential.user, {
+          displayName: username,
+        });
+      }
 
-      // ✅ Ensure Firestore doc exists (with default role)
+      // ✅ Ensure Firestore doc exists (with default role + admin fields)
       await createUserDocumentIfNotExists(userCredential.user);
 
-      // ✅ Fetch Firestore user doc
+      // ✅ Mark active for admin dashboard (Active users today)
+      await markUserActive(userCredential.user.uid);
+
+      // ✅ Fetch Firestore user doc (role, banned, etc.)
       const firestoreUser = await getUserDocument(userCredential.user.uid);
+
+      // Optional: if you added banned field and want to block immediately
+      if (firestoreUser?.banned) {
+        showAlert({
+          message: "Account disabled",
+          type: "danger",
+          description:
+            "This account has been disabled by an admin. Please contact support if you think this is a mistake.",
+        });
+        return;
+      }
 
       // ✅ Dispatch to Redux including role
       dispatch(
@@ -87,9 +111,9 @@ const SignUpScreen: FC<Props> = (props) => {
             firestoreUser?.displayName || userCredential.user.displayName,
           imageUrl: firestoreUser?.photoURL || userCredential.user.photoURL,
           creationTime:
-            firestoreUser?.createdAt?.toDate?.()?.toISOString() || // Firestore timestamp
-            userCredential.user.metadata.creationTime || // already string
-            new Date().toISOString(), // fallback if undefined
+            firestoreUser?.createdAt?.toDate?.()?.toISOString?.() ||
+            userCredential.user.metadata.creationTime ||
+            new Date().toISOString(),
           role: firestoreUser?.role || "regular",
         }),
       );
@@ -97,7 +121,7 @@ const SignUpScreen: FC<Props> = (props) => {
       let errorMessage = "";
       let descriptionMessage = "";
 
-      switch (error.code) {
+      switch (error?.code) {
         case "auth/email-already-in-use":
           errorMessage = "Email already in use";
           descriptionMessage =
@@ -147,6 +171,7 @@ const SignUpScreen: FC<Props> = (props) => {
               Scan and identify trees and plants around you.
             </AppText>
           </View>
+
           <View style={styles.formContainer}>
             <View>
               <Text style={styles.inputText}>Username</Text>
@@ -156,6 +181,7 @@ const SignUpScreen: FC<Props> = (props) => {
                 placeholder="Username"
               />
             </View>
+
             <View>
               <Text style={styles.inputText}>Email Address</Text>
               <AppTextInputController
@@ -165,6 +191,7 @@ const SignUpScreen: FC<Props> = (props) => {
                 keyboardType="email-address"
               />
             </View>
+
             <View>
               <Text style={styles.inputText}>Password</Text>
               <View>
@@ -189,6 +216,7 @@ const SignUpScreen: FC<Props> = (props) => {
             </View>
           </View>
         </View>
+
         <View style={styles.btnContainer}>
           <AppButton
             title="Sign Up"
@@ -197,6 +225,7 @@ const SignUpScreen: FC<Props> = (props) => {
             isLoading={isLoading}
             loadingText="Signing Up..."
           />
+
           <View
             style={{
               flexDirection: "row",
@@ -208,9 +237,11 @@ const SignUpScreen: FC<Props> = (props) => {
             <Text style={{ marginHorizontal: s(10) }}>Or</Text>
             <View style={{ flex: 1, height: 1, backgroundColor: "#ccc" }} />
           </View>
+
           {/* Google Sign in */}
           <CustomGoogleButton />
         </View>
+
         <View
           style={{
             flexDirection: "row",

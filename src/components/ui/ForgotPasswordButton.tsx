@@ -1,18 +1,37 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import { View, Text, ActivityIndicator, Pressable } from "react-native";
 import { s } from "react-native-size-matters";
 import { AppColors } from "../../styles/colors";
 
+type Props = {
+  handleResetPassword: () => Promise<void> | void;
+
+  //  NEW: disable if email is empty (or parent wants to block)
+  disabled?: boolean;
+
+  //  optional: allow parent to force loading state
+  loading?: boolean;
+
+  //  optional: customize cooldown seconds
+  cooldownSeconds?: number;
+};
+
 const ForgotPasswordButton = ({
   handleResetPassword,
-}: {
-  handleResetPassword: any;
-}) => {
+  disabled = false,
+  loading,
+  cooldownSeconds = 30,
+}: Props) => {
   const [isSending, setIsSending] = useState(false);
-  const [timer, setTimer] = useState(0); // cooldown timer
+  const [timer, setTimer] = useState(0);
+
+  // If parent passes loading, it wins. Otherwise use internal isSending.
+  const isBusy = useMemo(() => {
+    return typeof loading === "boolean" ? loading : isSending;
+  }, [loading, isSending]);
 
   useEffect(() => {
-    if (timer <= 0) return; // nothing to do if timer is 0
+    if (timer <= 0) return;
 
     const interval = setInterval(() => {
       setTimer((prev) => {
@@ -24,19 +43,27 @@ const ForgotPasswordButton = ({
       });
     }, 1000);
 
-    return () => clearInterval(interval); // cleanup on unmount
+    return () => clearInterval(interval);
   }, [timer]);
 
   const onPress = async () => {
-    if (timer > 0) return; // safety, should not trigger
+    //  disabled if no email, already sending, or in cooldown
+    if (disabled || isBusy || timer > 0) return;
+
     setIsSending(true);
     try {
       await handleResetPassword();
-      setTimer(30); // start 30-second cooldown
+      setTimer(cooldownSeconds);
     } finally {
       setIsSending(false);
     }
   };
+
+  //  Final disabled state:
+  // - parent disabled (no email)
+  // - sending
+  // - cooldown
+  const isDisabled = disabled || isBusy || timer > 0;
 
   return (
     <View
@@ -46,17 +73,21 @@ const ForgotPasswordButton = ({
         marginTop: s(5),
       }}
     >
-      {isSending || timer > 0 ? (
+      {isBusy || timer > 0 ? (
         <View style={{ flexDirection: "row", alignItems: "center", gap: s(5) }}>
           <ActivityIndicator size="small" color={AppColors.button} />
           <Text style={{ color: AppColors.button, fontSize: s(14) }}>
-            {isSending
-              ? "Sending Forgot Password"
-              : `Check your EMAIL - Please wait ${timer}s to resend`}
+            {isBusy
+              ? "Sending forgot password..."
+              : `Check your email — wait ${timer}s to resend`}
           </Text>
         </View>
       ) : (
-        <Pressable onPress={onPress}>
+        <Pressable
+          onPress={onPress}
+          disabled={isDisabled}
+          style={{ opacity: isDisabled ? 0.5 : 1 }}
+        >
           <Text style={{ color: AppColors.button, fontSize: s(14) }}>
             Forgot password?
           </Text>

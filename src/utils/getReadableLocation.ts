@@ -17,7 +17,7 @@ export async function getReadableLocation(
 
     const p = result[0];
 
-    // ✅ City, Province, Postal Code, Country only
+    //  City, Province, Postal Code, Country only
     const fullAddress = [
       p.city, // Catbalogan
       p.region, // Samar (province in PH)

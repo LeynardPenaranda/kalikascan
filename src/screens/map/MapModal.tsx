@@ -44,13 +44,10 @@ interface Props {
 const { height: SCREEN_HEIGHT } = Dimensions.get("window");
 type UserRole = "regular" | "expert";
 
-/**  Normalizes probability that might be 0..1 OR 0..100 */
+/** Normalizes probability that might be 0..1 OR 0..100 */
 function normalizeProbability(raw: any): number | null {
   if (typeof raw !== "number" || !Number.isFinite(raw)) return null;
-
-  // If stored as 85 instead of 0.85, convert it.
   const normalized = raw > 1 ? raw / 100 : raw;
-
   return Math.max(0, Math.min(1, normalized));
 }
 
@@ -196,8 +193,7 @@ const MapModal: FC<Props> = ({ visible, onClose, selectedPost }) => {
   }, [topSuggestion, selectedPost]);
 
   /**
-   *  CONSISTENT CONFIDENCE (same as ResultDetailsModal)
-   * Priority:
+   * CONSISTENT CONFIDENCE
    * 1) topSuggestion.probability
    * 2) rawSummary.isPlant.probability
    * 3) rawSummary.probability
@@ -267,9 +263,21 @@ const MapModal: FC<Props> = ({ visible, onClose, selectedPost }) => {
 
   const caption = selectedPost?.caption?.trim() || "No caption";
 
-  const fullAddress = `${(selectedPost as any).barangay ?? "N/A"}, ${(selectedPost as any).purok ?? "N/A"}, ${
-    (selectedPost as any)?.readableLocation ?? "N/A"
-  }`;
+  /**
+   *  NEW address display logic:
+   * 1) detailedAddress (user input)
+   * 2) readableLocation (reverse geocode)
+   * 3) fallback "N/A"
+   */
+  const capturedIn = useMemo(() => {
+    const detailed = (selectedPost as any)?.detailedAddress;
+    const readable = (selectedPost as any)?.readableLocation;
+
+    const d = typeof detailed === "string" ? detailed.trim() : "";
+    const r = typeof readable === "string" ? readable.trim() : "";
+
+    return d || r || "N/A";
+  }, [selectedPost]);
 
   const posterRole = selectedPost.userSnapshot?.role ?? "regular";
   const isExpertPost = posterRole === "expert";
@@ -316,7 +324,6 @@ const MapModal: FC<Props> = ({ visible, onClose, selectedPost }) => {
 
   const showExpertControls = isCurrentUserExpert && !isExpertPost;
 
-  //  Consistent percent string from normalized probability01
   const confidencePercentText =
     typeof probability01 === "number"
       ? `${(probability01 * 100).toFixed(1)}%`
@@ -529,11 +536,11 @@ const MapModal: FC<Props> = ({ visible, onClose, selectedPost }) => {
                 )}
               </View>
 
-              <Text style={styles.subTitle}>Captured In: {fullAddress}</Text>
+              {/* ✅ UPDATED */}
+              <Text style={styles.subTitle}>Captured In: {capturedIn}</Text>
 
               <Text style={styles.name}>{mainName}</Text>
 
-              {/*  Confidence (consistent) */}
               {confidence && (
                 <View
                   style={[
@@ -563,7 +570,6 @@ const MapModal: FC<Props> = ({ visible, onClose, selectedPost }) => {
                 </View>
               )}
 
-              {/* Common Names */}
               <Text style={styles.label}>Common Names</Text>
               <View style={styles.badgeContainer}>
                 {(

@@ -58,7 +58,7 @@ const ScanningScreen: FC<Props> = ({
       if (!uid) return;
       if (!imagesUri?.length) return;
 
-      // ✅ Guard location to avoid undefined lat/lng getting saved to Firestore
+      //  Guard location to avoid undefined lat/lng getting saved to Firestore
       if (!isValidLocation(userLocation)) return;
 
       startedRef.current = true;
@@ -85,7 +85,7 @@ const ScanningScreen: FC<Props> = ({
     };
 
     start();
-    // ✅ include everything you use
+    //  include everything you use
   }, [uid, imagesUri, userLocation, dispatch, myRunId]);
 
   useEffect(() => {

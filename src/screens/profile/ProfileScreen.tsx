@@ -53,21 +53,12 @@ import {
   propagateUserSnapshotToMapScans,
   propagateUserSnapshotToMapScanComments,
 } from "../../api/fetch-firebase-docs/mapScansProfileSync";
-import { updateUserDocProfile } from "../../api/fetch-firebase-docs/user/updateUserDocProfile";
 
 import { addDoc, collection, serverTimestamp } from "firebase/firestore";
+import { updateUserDocProfile } from "../../api/fetch-firebase-docs/user/updateUserDocProfile";
 
 const DEFAULT_AVATAR =
   "https://res.cloudinary.com/dn2iechhl/image/upload/v1770614019/dnvu5qi7voondxp2zpmg.png";
-
-function isIndexError(e: any) {
-  const msg = String(e?.message ?? e);
-  return (
-    msg.includes("requires a COLLECTION_GROUP") ||
-    msg.includes("requires an index") ||
-    msg.includes("COLLECTION_GROUP_ASC")
-  );
-}
 
 const ProfileScreen: FC = () => {
   const navigation = useNavigation<NavigationProp<AuthStackParamList>>();
@@ -171,13 +162,11 @@ const ProfileScreen: FC = () => {
           "Profile updated",
           `Profile updated but comment sync failed: ${res.message}`,
         );
-        return;
       }
     },
     [uid, role, email],
   );
 
-  //  FULL FIXED
   const handlePickExisting = useCallback(
     async (url: string) => {
       if (!uid) return;
@@ -186,9 +175,9 @@ const ProfileScreen: FC = () => {
       try {
         await setCurrentProfilePhoto(uid, url);
 
+        // ✅ this must exist and be callable
         await updateUserDocProfile({ uid, photoURL: url });
 
-        //  update post cards
         await propagateUserSnapshotToMapScans({
           uid,
           username: displayName ?? "Unknown",
@@ -196,13 +185,13 @@ const ProfileScreen: FC = () => {
           role: (role ?? "regular") as "regular" | "expert",
         });
 
-        //  non-blocking comment sync
         await trySyncComments(displayName ?? "Unknown", url);
 
         setLocalImageUrl(url);
         dispatch(setImageUrl(url));
         closePhotoModal();
       } catch (e: any) {
+        console.log("handlePickExisting error:", e?.message ?? e);
         Alert.alert("Oops", e?.message ?? "Failed to update profile photo.");
       } finally {
         setPickerLoading(false);
@@ -211,7 +200,6 @@ const ProfileScreen: FC = () => {
     [uid, closePhotoModal, dispatch, displayName, role, trySyncComments],
   );
 
-  //  FULL FIXED
   const handleUploadNew = useCallback(async () => {
     if (!uid) return;
 
@@ -252,7 +240,6 @@ const ProfileScreen: FC = () => {
 
       await updateUserDocProfile({ uid, photoURL: uploaded.secureUrl });
 
-      //  update post cards
       await propagateUserSnapshotToMapScans({
         uid,
         username: displayName ?? "Unknown",
@@ -260,7 +247,6 @@ const ProfileScreen: FC = () => {
         role: (role ?? "regular") as "regular" | "expert",
       });
 
-      //  non-blocking comment sync
       await trySyncComments(displayName ?? "Unknown", uploaded.secureUrl);
 
       setLocalImageUrl(uploaded.secureUrl);
@@ -279,6 +265,7 @@ const ProfileScreen: FC = () => {
 
       closePhotoModal();
     } catch (e: any) {
+      console.log("handleUploadNew error:", e?.message ?? e);
       if (String(e?.message).includes("PROFILE_UPLOAD_LIMIT_REACHED")) {
         Alert.alert(
           "Limit reached",
@@ -300,7 +287,6 @@ const ProfileScreen: FC = () => {
     trySyncComments,
   ]);
 
-  //  FULL FIXED
   const handleSaveDisplayName = useCallback(async () => {
     if (!uid) return;
 
@@ -316,7 +302,6 @@ const ProfileScreen: FC = () => {
 
       const photoToUse = (localImageUrl ?? imageUrl ?? DEFAULT_AVATAR).trim();
 
-      //  update post cards
       await propagateUserSnapshotToMapScans({
         uid,
         username: nextName,
@@ -324,13 +309,13 @@ const ProfileScreen: FC = () => {
         role: (role ?? "regular") as "regular" | "expert",
       });
 
-      //  non-blocking comment sync
       await trySyncComments(nextName, photoToUse);
 
       dispatch(setDisplayNameRedux(nextName));
       Alert.alert("Updated", "Your display name has been updated.");
       closeNameModal();
     } catch (e: any) {
+      console.log("handleSaveDisplayName error:", e?.message ?? e);
       Alert.alert("Oops", e?.message ?? "Failed to update display name.");
     } finally {
       setNameLoading(false);
@@ -346,7 +331,6 @@ const ProfileScreen: FC = () => {
     closeNameModal,
   ]);
 
-  //  NEW: Apply for expert role (only for regular users)
   const handleApplyForExpert = useCallback(async () => {
     if (!uid) return;
     if (isExpert) {
@@ -364,7 +348,6 @@ const ProfileScreen: FC = () => {
           onPress: async () => {
             setExpertApplying(true);
             try {
-              // Store a simple request doc (no undefined fields)
               await addDoc(collection(db, "expert_applications"), {
                 uid,
                 displayName: (displayName ?? "Unknown").trim() || "Unknown",
@@ -395,8 +378,14 @@ const ProfileScreen: FC = () => {
   const handleLogout = async () => {
     try {
       await signOut(auth);
-      await GoogleSignin.signOut();
-
+      try {
+        await GoogleSignin.signOut();
+      } catch {
+        // ignore
+      }
+    } catch (error) {
+      console.log("Logout error:", error);
+    } finally {
       dispatch(clearUserData());
       await AsyncStorage.removeItem("userData");
 
@@ -409,8 +398,6 @@ const ProfileScreen: FC = () => {
           },
         ],
       });
-    } catch (error) {
-      console.log("Logout error:", error);
     }
   };
 
@@ -527,7 +514,7 @@ const ProfileScreen: FC = () => {
           />
         </View>
 
-        {/*  NEW SETTING: Apply for Expert */}
+        {/* Apply for Expert */}
         <View style={styles.row}>
           <View style={{ flex: 1 }}>
             <Text style={styles.title}>
@@ -852,7 +839,6 @@ const styles = StyleSheet.create({
     gap: s(8),
   },
 
-  //  NEW: apply button
   applyBtn: {
     height: vs(40),
     paddingHorizontal: s(12),

@@ -14,6 +14,7 @@ const ITEM_HEIGHT = height * 0.45;
 const ITEM_WIDTH = width * 0.8;
 const AUTO_SCROLL_INTERVAL = 3000;
 const SCROLL_DURATION = 1000;
+const TOP_OFFSET = height * 0.12; // 🔥 moves image upward
 
 interface AutoImageScrollerProps {
   images: string[];
@@ -67,7 +68,8 @@ export default function AutoImageScroller({ images }: AutoImageScrollerProps) {
         showsVerticalScrollIndicator={false}
         scrollEnabled={false}
         contentContainerStyle={{
-          paddingVertical: (height - ITEM_HEIGHT) / 2,
+          paddingTop: (height - ITEM_HEIGHT) / 2 - TOP_OFFSET,
+          paddingBottom: (height - ITEM_HEIGHT) / 2 + TOP_OFFSET,
         }}
         snapToInterval={ITEM_HEIGHT + 20}
         decelerationRate="fast"
