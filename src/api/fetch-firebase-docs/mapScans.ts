@@ -499,6 +499,41 @@ export async function softRemoveReply(params: {
     },
   );
 }
+//  Delete map scan by uniquePostKey (used by MyGardenScreen)
+export async function deleteMapScanByUniquePostKey(params: {
+  uid: string;
+  uniquePostKey: string;
+}) {
+  if (!params.uid) throw new Error("Missing uid");
+  if (!params.uniquePostKey) throw new Error("Missing uniquePostKey");
+
+  const ref = collection(db, "map_scans");
+
+  // Match BOTH uid + uniquePostKey (safest)
+  const q = query(
+    ref,
+    where("uid", "==", params.uid),
+    where("uniquePostKey", "==", params.uniquePostKey),
+    limit(1),
+  );
+
+  const snap = await getDocs(q);
+
+  if (snap.empty) {
+    // already deleted or not found
+    return { ok: false as const, reason: "NOT_FOUND" as const };
+  }
+
+  const postId = snap.docs[0].id;
+
+  // deep delete post + comments + replies + decrement analytics
+  await deleteMapScanDeep({
+    postId,
+    ownerUid: params.uid,
+  });
+
+  return { ok: true as const, postId };
+}
 
 /**
  *  Deep delete (client-side). Best in Next.js Admin API later.
