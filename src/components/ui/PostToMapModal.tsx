@@ -1,6 +1,7 @@
-import React, { FC, useEffect, useMemo, useState } from "react";
+import React, { FC, useMemo } from "react";
 import {
   ActivityIndicator,
+  Dimensions,
   Keyboard,
   Modal,
   Pressable,
@@ -56,25 +57,6 @@ const PostToMapModal: FC<Props> = ({
   onChangeDetailedAddress,
   onConfirmPost,
 }) => {
-  const [kbHeight, setKbHeight] = useState(0);
-  const [kbVisible, setKbVisible] = useState(false);
-
-  useEffect(() => {
-    const show = Keyboard.addListener("keyboardDidShow", (e) => {
-      setKbVisible(true);
-      setKbHeight(e.endCoordinates.height);
-    });
-    const hide = Keyboard.addListener("keyboardDidHide", () => {
-      setKbVisible(false);
-      setKbHeight(0);
-    });
-
-    return () => {
-      show.remove();
-      hide.remove();
-    };
-  }, []);
-
   const addressError = useMemo(() => {
     const trimmed = detailedAddress.trim();
     if (!trimmed) return "Detailed address is required.";
@@ -90,6 +72,10 @@ const PostToMapModal: FC<Props> = ({
     onClose();
   };
 
+  // ✅ ensure modal card never exceeds screen height
+  const screenH = Dimensions.get("window").height;
+  const cardMaxHeight = Math.max(vs(420), screenH - vs(120)); // keeps it safe on small phones too
+
   return (
     <Modal
       visible={visible}
@@ -98,20 +84,16 @@ const PostToMapModal: FC<Props> = ({
       onRequestClose={safeClose}
     >
       <Pressable style={styles.overlay} onPress={Keyboard.dismiss}>
-        <View
-          style={[
-            styles.wrap,
-            kbVisible
-              ? { justifyContent: "flex-end", paddingBottom: kbHeight }
-              : { justifyContent: "center", paddingBottom: 0 },
-          ]}
-        >
-          <Pressable style={styles.card} onPress={() => {}}>
-            {/* header */}
+        <View style={styles.wrap}>
+          <Pressable
+            style={[styles.card, { maxHeight: cardMaxHeight }]}
+            onPress={() => {}}
+          >
+            {/* ✅ header stays fixed */}
             <View style={styles.header}>
               <Text style={styles.title}>Post to Map</Text>
 
-              {lowConfidenceMessage && (
+              {lowConfidenceMessage ? (
                 <TouchableOpacity
                   style={styles.infoBtn}
                   onPress={onToggleWarning}
@@ -123,81 +105,83 @@ const PostToMapModal: FC<Props> = ({
                     color="#C62828"
                   />
                 </TouchableOpacity>
-              )}
+              ) : null}
 
               <TouchableOpacity onPress={safeClose} disabled={posting}>
                 <Ionicons name="close" size={22} color="#333" />
               </TouchableOpacity>
             </View>
 
-            {/* images */}
-            <View style={{ width: "100%", marginBottom: s(10) }}>
-              <ImageMapCarousel images={images} />
-            </View>
-
-            {/* low confidence popup */}
-            {lowConfidenceMessage && isWarningOpen && (
-              <View style={styles.lowConfidenceBox}>
-                <Ionicons
-                  name="information-circle-outline"
-                  size={18}
-                  color="#C62828"
-                />
-                <Text style={styles.lowConfidenceText}>
-                  {lowConfidenceMessage}
-                </Text>
-              </View>
-            )}
-
-            <Text style={styles.helperText}>
-              Please provide the detailed address where the plant/tree was
-              captured so experts can verify and map it accurately.
-            </Text>
-
-            {/* Detailed Address (required) */}
-            <Text style={styles.label}>Detailed Address (required)</Text>
-            <TextInput
-              value={detailedAddress}
-              onChangeText={onChangeDetailedAddress}
-              placeholder="e.g., Brgy. Maulong, Purok 2, near Military Camp, Catbalogan City, Samar"
-              style={[styles.input, styles.addressInput]}
-              editable={!posting}
-              multiline
-              textAlignVertical="top"
-              numberOfLines={2}
-            />
-
-            {addressError ? (
-              <Text style={styles.errorText}>{addressError}</Text>
-            ) : null}
-
-            {/* Caption */}
-            <Text style={styles.label}>Caption (optional)</Text>
-
+            {/* ✅ EVERYTHING scrolls (including images) */}
             <ScrollView
-              style={styles.captionScrollBox}
-              nestedScrollEnabled
+              style={styles.scroll}
+              contentContainerStyle={{
+                paddingBottom: vs(260), // ✅ extra space so you can scroll inputs above keyboard
+              }}
               keyboardShouldPersistTaps="handled"
-              showsVerticalScrollIndicator={false}
+              showsVerticalScrollIndicator={true}
             >
+              {/* images INSIDE scroll */}
+              <View style={{ width: "100%", marginBottom: s(10) }}>
+                <ImageMapCarousel images={images} />
+              </View>
+
+              {/* low confidence popup */}
+              {lowConfidenceMessage && isWarningOpen ? (
+                <View style={styles.lowConfidenceBox}>
+                  <Ionicons
+                    name="information-circle-outline"
+                    size={18}
+                    color="#C62828"
+                  />
+                  <Text style={styles.lowConfidenceText}>
+                    {lowConfidenceMessage}
+                  </Text>
+                </View>
+              ) : null}
+
+              <Text style={styles.helperText}>
+                Please provide the detailed address where the plant/tree was
+                captured so experts can verify and map it accurately.
+              </Text>
+
+              {/* Detailed Address */}
+              <Text style={styles.label}>Detailed Address (required)</Text>
+              <TextInput
+                value={detailedAddress}
+                onChangeText={onChangeDetailedAddress}
+                placeholder="e.g., Brgy. Maulong, Purok 2, near Military Camp, Catbalogan City, Samar"
+                style={[styles.input, styles.addressInput]}
+                editable={!posting}
+                multiline
+                textAlignVertical="top"
+                numberOfLines={3}
+              />
+
+              {addressError ? (
+                <Text style={styles.errorText}>{addressError}</Text>
+              ) : null}
+
+              {/* Caption */}
+              <Text style={styles.label}>Caption (optional)</Text>
               <TextInput
                 value={caption}
                 onChangeText={onChangeCaption}
                 placeholder="Write something about this scan..."
-                style={styles.captionInput}
+                style={[styles.input, styles.captionInput]}
                 multiline
                 editable={!posting}
                 maxLength={MAX_CAPTION}
                 textAlignVertical="top"
-                numberOfLines={4}
+                numberOfLines={5}
               />
+
+              <Text style={styles.counter}>
+                {caption.length}/{MAX_CAPTION}
+              </Text>
             </ScrollView>
 
-            <Text style={styles.counter}>
-              {caption.length}/{MAX_CAPTION}
-            </Text>
-
-            {/* actions */}
+            {/* ✅ actions stay fixed */}
             <View style={styles.row}>
               <TouchableOpacity
                 style={styles.ghost}
@@ -235,12 +219,21 @@ export default PostToMapModal;
 
 const styles = StyleSheet.create({
   overlay: { flex: 1, backgroundColor: "rgba(0,0,0,0.35)" },
-  wrap: { flex: 1, padding: s(16) },
+
+  // ✅ modal stays centered (doesn't move)
+  wrap: {
+    flex: 1,
+    padding: s(16),
+    justifyContent: "center",
+  },
+
   card: {
     backgroundColor: "white",
     borderRadius: 16,
     padding: s(14),
+    width: "100%",
   },
+
   header: {
     flexDirection: "row",
     alignItems: "center",
@@ -253,6 +246,11 @@ const styles = StyleSheet.create({
     right: s(40),
     top: s(2),
     padding: s(4),
+  },
+
+  // ✅ scroll area uses remaining height but respects maxHeight
+  scroll: {
+    flexGrow: 0,
   },
 
   helperText: {
@@ -275,7 +273,7 @@ const styles = StyleSheet.create({
   },
 
   addressInput: {
-    minHeight: vs(40),
+    minHeight: vs(70),
   },
 
   errorText: {
@@ -306,23 +304,12 @@ const styles = StyleSheet.create({
     lineHeight: 16,
   },
 
-  captionScrollBox: {
-    maxHeight: vs(170),
-    borderWidth: 1,
-    borderColor: "#e5e5e5",
-    borderRadius: 12,
-    backgroundColor: "#fafafa",
-  },
   captionInput: {
-    minHeight: vs(90),
-    borderWidth: 1,
-    borderColor: "#e5e5e5",
-    borderRadius: 12,
-    padding: s(10),
-    backgroundColor: "#fafafa",
+    minHeight: vs(110),
     textAlignVertical: "top",
     lineHeight: 18,
   },
+
   counter: {
     marginTop: s(6),
     textAlign: "right",

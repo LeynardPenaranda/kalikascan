@@ -1,7 +1,6 @@
-// screens/profile/ProfileScreen.tsx
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { NavigationProp, useNavigation } from "@react-navigation/native";
-import React, { FC, useCallback, useMemo, useState } from "react";
+import React, { FC, useCallback, useEffect, useMemo, useState } from "react";
 import {
   StyleSheet,
   View,
@@ -17,7 +16,7 @@ import {
 } from "react-native";
 import { AuthStackParamList } from "../../types/navigation";
 import { signOut } from "firebase/auth";
-import { auth, db } from "../../config/firebase";
+import { auth } from "../../config/firebase";
 import { useDispatch, useSelector } from "react-redux";
 import {
   clearUserData,
@@ -54,11 +53,23 @@ import {
   propagateUserSnapshotToMapScanComments,
 } from "../../api/fetch-firebase-docs/mapScansProfileSync";
 
-import { addDoc, collection, serverTimestamp } from "firebase/firestore";
 import { updateUserDocProfile } from "../../api/fetch-firebase-docs/user/updateUserDocProfile";
+
+import {
+  normalizePhilippinePhone,
+  submitExpertApplication,
+  fetchMyExpertApplications,
+  type ExpertApplicationStatus,
+} from "../../api/fetch-firebase-docs/expertApplications";
+
+import ApplyExpertModal, {
+  ExpertApplicationForm,
+} from "../../components/ApplyExpertModal";
 
 const DEFAULT_AVATAR =
   "https://res.cloudinary.com/dn2iechhl/image/upload/v1770614019/dnvu5qi7voondxp2zpmg.png";
+
+type ExpertApplyUiStatus = "none" | "pending" | "rejected" | "approved";
 
 const ProfileScreen: FC = () => {
   const navigation = useNavigation<NavigationProp<AuthStackParamList>>();
@@ -93,6 +104,12 @@ const ProfileScreen: FC = () => {
 
   // Expert application
   const [expertApplying, setExpertApplying] = useState(false);
+  const [expertModalOpen, setExpertModalOpen] = useState(false);
+
+  // ✅ NEW: expert application status from Firestore
+  const [expertApplyStatus, setExpertApplyStatus] =
+    useState<ExpertApplyUiStatus>("none");
+  const [loadingExpertStatus, setLoadingExpertStatus] = useState(false);
 
   const remaining = Math.max(0, PROFILE_PHOTO_MAX_UPLOADS - uploadCount);
   const isExpert = role === "expert";
@@ -101,6 +118,40 @@ const ProfileScreen: FC = () => {
   const avatarUri = useMemo(() => {
     return localImageUrl ?? imageUrl ?? null;
   }, [localImageUrl, imageUrl]);
+
+  // ✅ Load latest expert application status (from per-user mirror)
+  const refreshExpertApplyStatus = useCallback(async () => {
+    if (!uid) return;
+
+    // If already expert, no need to show apply state
+    if (isExpert) {
+      setExpertApplyStatus("approved");
+      return;
+    }
+
+    setLoadingExpertStatus(true);
+    try {
+      const apps = await fetchMyExpertApplications(uid, 1);
+      const latest = apps?.[0];
+
+      const status = (latest?.status ?? null) as ExpertApplicationStatus | null;
+
+      if (status === "pending") setExpertApplyStatus("pending");
+      else if (status === "rejected") setExpertApplyStatus("rejected");
+      else if (status === "approved") setExpertApplyStatus("approved");
+      else setExpertApplyStatus("none");
+    } catch (e: any) {
+      // If read fails (permissions), keep button usable, but don't crash UI
+      console.log("refreshExpertApplyStatus error:", e?.message ?? e);
+      setExpertApplyStatus("none");
+    } finally {
+      setLoadingExpertStatus(false);
+    }
+  }, [uid, isExpert]);
+
+  useEffect(() => {
+    refreshExpertApplyStatus();
+  }, [refreshExpertApplyStatus]);
 
   const loadProfilePhotos = useCallback(async () => {
     if (!uid) return;
@@ -175,7 +226,7 @@ const ProfileScreen: FC = () => {
       try {
         await setCurrentProfilePhoto(uid, url);
 
-        // ✅ this must exist and be callable
+        // update user doc
         await updateUserDocProfile({ uid, photoURL: url });
 
         await propagateUserSnapshotToMapScans({
@@ -331,49 +382,140 @@ const ProfileScreen: FC = () => {
     closeNameModal,
   ]);
 
-  const handleApplyForExpert = useCallback(async () => {
+  // ✅ Button UI based on status
+  const applyBtnUi = useMemo(() => {
+    if (isExpert || expertApplyStatus === "approved") {
+      return {
+        label: "Expert",
+        icon: "checkmark-circle" as const,
+        disabled: true,
+        containerStyle: [styles.applyBtn, { opacity: 0.75 }],
+        textStyle: styles.applyBtnText,
+        iconColor: "white",
+      };
+    }
+
+    if (expertApplyStatus === "pending") {
+      return {
+        label: "Applied",
+        icon: "time-outline" as const,
+        disabled: true,
+        containerStyle: [styles.applyBtn, styles.applyBtnDisabled],
+        textStyle: styles.applyBtnText,
+        iconColor: "white",
+      };
+    }
+
+    if (expertApplyStatus === "rejected") {
+      return {
+        label: "Rejected",
+        icon: "close-circle-outline" as const,
+        disabled: true,
+        containerStyle: [styles.applyBtn, styles.applyBtnRejected],
+        textStyle: styles.applyBtnTextRejected,
+        iconColor: "#C62828",
+      };
+    }
+
+    // none
+    return {
+      label: "Apply",
+      icon: "paper-plane-outline" as const,
+      disabled: false,
+      containerStyle: styles.applyBtn,
+      textStyle: styles.applyBtnText,
+      iconColor: "white",
+    };
+  }, [isExpert, expertApplyStatus]);
+
+  const handleApplyForExpert = useCallback(() => {
     if (!uid) return;
+
+    // already expert
     if (isExpert) {
       Alert.alert("You're already an Expert", "No action needed.");
       return;
     }
 
-    Alert.alert(
-      "Apply for Expert",
-      "Submit an application to become an Expert?",
-      [
-        { text: "Cancel", style: "cancel" },
-        {
-          text: "Submit",
-          onPress: async () => {
-            setExpertApplying(true);
-            try {
-              await addDoc(collection(db, "expert_applications"), {
-                uid,
-                displayName: (displayName ?? "Unknown").trim() || "Unknown",
-                email: (email ?? "N/A").trim() || "N/A",
-                currentRole: "regular",
-                status: "pending",
-                createdAt: serverTimestamp(),
-              });
+    // block if already applied or rejected/approved
+    if (expertApplyStatus === "pending") return;
+    if (expertApplyStatus === "rejected") return;
+    if (expertApplyStatus === "approved") return;
 
-              Alert.alert(
-                "Submitted",
-                "Your application has been submitted. Please wait for review.",
-              );
-            } catch (e: any) {
-              Alert.alert(
-                "Oops",
-                e?.message ?? "Failed to submit expert application.",
-              );
-            } finally {
-              setExpertApplying(false);
-            }
-          },
-        },
-      ],
-    );
-  }, [uid, isExpert, displayName, email]);
+    setExpertModalOpen(true);
+  }, [uid, isExpert, expertApplyStatus]);
+
+  const handleSubmitExpert = useCallback(
+    async (form: ExpertApplicationForm) => {
+      if (!uid) return;
+      if (isExpert) {
+        Alert.alert("You're already an Expert", "No action needed.");
+        return;
+      }
+
+      const phoneRes = normalizePhilippinePhone(form.phoneNumber);
+      if (!phoneRes.ok) {
+        Alert.alert("Invalid phone", phoneRes.message);
+        return;
+      }
+
+      const profession = (form.profession ?? "").trim();
+      const specialization = (form.specialization ?? "").trim();
+      const yearsNum = Number((form.yearsExperience ?? "").trim());
+
+      if (!profession) {
+        Alert.alert("Missing info", "Please enter your profession/title.");
+        return;
+      }
+      if (!specialization) {
+        Alert.alert("Missing info", "Please enter your specialization.");
+        return;
+      }
+      if (!Number.isFinite(yearsNum) || yearsNum < 0 || yearsNum > 80) {
+        Alert.alert(
+          "Invalid years",
+          "Please enter a valid number of years (0–80).",
+        );
+        return;
+      }
+
+      setExpertApplying(true);
+      try {
+        await submitExpertApplication({
+          uid,
+          displayName: (displayName ?? "Unknown").trim() || "Unknown",
+          email: (email ?? "N/A").trim() || "N/A",
+
+          phoneNumber: phoneRes.value,
+          profession,
+          specialization,
+          yearsExperience: yearsNum,
+
+          organization: (form.organization ?? "").trim() || null,
+          location: (form.location ?? "").trim() || null,
+          credentialsLink: (form.credentialsLink ?? "").trim() || null,
+          note: (form.note ?? "").trim() || null,
+        });
+
+        // ✅ instantly reflect UI state
+        setExpertApplyStatus("pending");
+        setExpertModalOpen(false);
+
+        Alert.alert(
+          "Request sent",
+          "Please wait until admin verify you and admin may contact you to verify you.",
+        );
+      } catch (e: any) {
+        Alert.alert(
+          "Oops",
+          e?.message ?? "Failed to submit expert application.",
+        );
+      } finally {
+        setExpertApplying(false);
+      }
+    },
+    [uid, isExpert, displayName, email],
+  );
 
   const handleLogout = async () => {
     try {
@@ -523,30 +665,36 @@ const ProfileScreen: FC = () => {
             <Text style={styles.sub}>
               {isExpert
                 ? "You are already an Expert."
-                : "Submit an application to become an Expert reviewer."}
+                : expertApplyStatus === "pending"
+                  ? "Your application is pending review."
+                  : expertApplyStatus === "rejected"
+                    ? "Your application was rejected."
+                    : "Submit an application to become an Expert reviewer."}
             </Text>
           </View>
 
           <TouchableOpacity
             onPress={handleApplyForExpert}
-            disabled={isExpert || expertApplying}
+            disabled={
+              applyBtnUi.disabled || expertApplying || loadingExpertStatus
+            }
             style={[
-              styles.applyBtn,
-              (isExpert || expertApplying) && { opacity: 0.6 },
+              applyBtnUi.containerStyle as any,
+              (expertApplying || loadingExpertStatus) && { opacity: 0.7 },
             ]}
           >
-            {expertApplying ? (
-              <ActivityIndicator color="white" />
+            {expertApplying || loadingExpertStatus ? (
+              <ActivityIndicator
+                color={expertApplyStatus === "rejected" ? "#C62828" : "white"}
+              />
             ) : (
               <>
                 <Ionicons
-                  name={isExpert ? "checkmark-circle" : "paper-plane-outline"}
+                  name={applyBtnUi.icon}
                   size={18}
-                  color="white"
+                  color={applyBtnUi.iconColor}
                 />
-                <Text style={styles.applyBtnText}>
-                  {isExpert ? "Expert" : "Apply"}
-                </Text>
+                <Text style={applyBtnUi.textStyle}>{applyBtnUi.label}</Text>
               </>
             )}
           </TouchableOpacity>
@@ -605,6 +753,16 @@ const ProfileScreen: FC = () => {
           <AppheaderText style={{ color: "white" }}>Logout</AppheaderText>
         </TouchableOpacity>
       </View>
+
+      {/* Expert Application Modal */}
+      <ApplyExpertModal
+        visible={expertModalOpen}
+        onClose={() => setExpertModalOpen(false)}
+        displayName={(displayName ?? "Unknown").toString()}
+        email={(email ?? "N/A").toString()}
+        loading={expertApplying}
+        onSubmit={handleSubmitExpert}
+      />
 
       {/* Display Name Modal */}
       <Modal
@@ -839,6 +997,7 @@ const styles = StyleSheet.create({
     gap: s(8),
   },
 
+  // ✅ Apply button variants
   applyBtn: {
     height: vs(40),
     paddingHorizontal: s(12),
@@ -851,6 +1010,18 @@ const styles = StyleSheet.create({
   },
   applyBtnText: {
     color: "white",
+    fontFamily: "Poppins-Bold",
+  },
+  applyBtnDisabled: {
+    backgroundColor: "#9E9E9E",
+  },
+  applyBtnRejected: {
+    backgroundColor: "transparent",
+    borderWidth: 1,
+    borderColor: "#C62828",
+  },
+  applyBtnTextRejected: {
+    color: "#C62828",
     fontFamily: "Poppins-Bold",
   },
 
