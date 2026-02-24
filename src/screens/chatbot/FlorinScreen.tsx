@@ -1,3 +1,4 @@
+// screens/chatbot/FlorinScreen.tsx
 import React, {
   FC,
   useCallback,
@@ -107,18 +108,8 @@ function getConfidence(p?: number | null): ConfidenceInfo {
   };
 }
 
-// emoji guard
-function hasEmoji(text: string) {
-  return /[\u{1F300}-\u{1FAFF}]/u.test(text);
-}
-function ensureEmoji(text: string) {
-  const t = (text ?? "").trim();
-  if (!t) return t;
-  if (hasEmoji(t)) return t;
-  return `${t} 🌿`;
-}
-
-// readability formatting
+// ✅ readability formatting (no emoji logic)
+// ✅ adds one blank line after '.' and '!' (not '?')
 function formatReadable(text: string) {
   let t = String(text ?? "");
 
@@ -128,6 +119,7 @@ function formatReadable(text: string) {
     .replace(/[ \t]{2,}/g, " ")
     .trim();
 
+  // collapse excessive newlines
   t = t.replace(/\n{3,}/g, "\n\n");
 
   const abbreviations = [
@@ -143,14 +135,17 @@ function formatReadable(text: string) {
   ];
   const token = "§§";
 
+  // protect abbreviations
   abbreviations.forEach((a) => {
     const safe = a.replace(/\./g, token);
     t = t.split(a).join(safe);
   });
 
-  // paragraph breaks after sentence end
-  t = t.replace(/([.!?])\s+(?=[A-Z0-9\u{1F300}-\u{1FAFF}])/gu, "$1\n\n");
+  // ✅ add spacing after sentences (blank line) ONLY for '.' and '!'
+  // ❌ do NOT include '?'
+  t = t.replace(/([.!])\s+(?=[A-Z0-9])/g, "$1\n\n");
 
+  // restore abbreviations
   abbreviations.forEach((a) => {
     const safe = a.replace(/\./g, token);
     t = t.split(safe).join(a);
@@ -160,7 +155,7 @@ function formatReadable(text: string) {
 }
 
 /**
- *  Removes stray trailing '?' from statements while keeping real questions.
+ * Removes stray trailing '?' from statements while keeping real questions.
  * - Keeps URLs / code-ish lines unchanged
  * - Keeps '?' if the line looks like a real question
  */
@@ -187,7 +182,6 @@ function sanitizeQuestionMarks(text: string) {
         /\bplease\b.*\?$/.test(lower);
 
       if (!looksLikeQuestion) {
-        // remove ONLY the trailing question mark
         return line.replace(/\?\s*$/, "");
       }
     }
@@ -198,10 +192,18 @@ function sanitizeQuestionMarks(text: string) {
   return cleaned.join("\n");
 }
 
+// ✅ remove final trailing question mark for the WHOLE message
+// (keeps '?' inside the text, removes only if it ends the message)
+function removeEndingQuestionMark(text: string) {
+  return String(text ?? "").replace(/\?\s*$/, "");
+}
+
 function toUiMessages(messages: PlantIdConversationMessage[]): ChatMessage[] {
   return messages.map((m, idx) => ({
     id: `${m.created}_${idx}`,
-    content: sanitizeQuestionMarks(formatReadable(m.content)),
+    content: removeEndingQuestionMark(
+      sanitizeQuestionMarks(formatReadable(m.content)),
+    ),
     type: m.type,
     created: m.created,
     animateTyping: false,
@@ -215,22 +217,18 @@ function buildIntro(params: {
 }) {
   if (params.mode === "health") {
     const disease = params.topDiseaseName?.trim();
-    return ensureEmoji(
-      formatReadable(
-        `Hi, I’m Florin 🌿 I can help you understand this health assessment and what to do next.\n\n${
-          disease
-            ? `Detected topic: ${disease}.`
-            : "Share what you’re seeing and I’ll guide you."
-        }\n\nTap a chip above or type your question anytime.`,
-      ),
+    return formatReadable(
+      `Hi, I’m Florin. I can help you understand this health assessment and what to do next.\n\n${
+        disease
+          ? `Detected topic: ${disease}.`
+          : "Share what you’re seeing and I’ll guide you."
+      }\n\nTap a chip above or type your question anytime.`,
     );
   }
 
   const name = params.plantName?.trim() || "this plant";
-  return ensureEmoji(
-    formatReadable(
-      `Hi, I’m Florin 🌿 I’ll guide you through details about ${name} such as identification, care, and possible uses.\n\nTap a chip above or type your message whenever you're ready.`,
-    ),
+  return formatReadable(
+    `Hi, I’m Florin. I’ll guide you through details about ${name} such as identification, care, and possible uses.\n\nTap a chip above or type your message whenever you're ready.`,
   );
 }
 
@@ -279,7 +277,6 @@ const FlorinScreen: FC = () => {
   const dismissedHealthLowRef = useRef(false);
 
   useEffect(() => {
-    // keep intro synced
     setMessageData((prev) => {
       if (prev.length && prev[0]?.id === "intro")
         return [introMsg, ...prev.slice(1)];
@@ -401,9 +398,9 @@ const FlorinScreen: FC = () => {
             id: `limit_${Date.now()}`,
             type: "answer",
             created: new Date().toISOString(),
-            content: sanitizeQuestionMarks(
-              formatReadable(
-                ensureEmoji(
+            content: removeEndingQuestionMark(
+              sanitizeQuestionMarks(
+                formatReadable(
                   `You’ve reached today’s chat limit for ${contextLabel}.\n\nYou can still view your previous messages above. Try again later, or reset the conversation if you want to start fresh.`,
                 ),
               ),
@@ -485,9 +482,9 @@ const FlorinScreen: FC = () => {
 
         hasHistoryRef.current = true;
 
-        const finalText = sanitizeQuestionMarks(
-          formatReadable(
-            ensureEmoji(buffer.trim() ? buffer : "Done (no text received)"),
+        const finalText = removeEndingQuestionMark(
+          sanitizeQuestionMarks(
+            formatReadable(buffer.trim() ? buffer : "Done (no text received)"),
           ),
         );
 
@@ -513,9 +510,9 @@ const FlorinScreen: FC = () => {
                 ? {
                     ...m,
                     isSkeleton: false,
-                    content: sanitizeQuestionMarks(
-                      formatReadable(
-                        ensureEmoji(
+                    content: removeEndingQuestionMark(
+                      sanitizeQuestionMarks(
+                        formatReadable(
                           `You’ve reached the chat limit for ${contextLabel}.\n\nYou can view your previous conversation, and try again later.`,
                         ),
                       ),
@@ -609,7 +606,7 @@ const FlorinScreen: FC = () => {
 
         <View style={styles.emptyWrap}>
           <Ionicons name="leaf-outline" size={44} color="#2E7D32" />
-          <Text style={styles.emptyTitle}>Scan required 📸🌿</Text>
+          <Text style={styles.emptyTitle}>Scan required</Text>
           <Text style={styles.emptySub}>
             Choose a plant scan or health assessment card to start chatting.
           </Text>
@@ -637,7 +634,6 @@ const FlorinScreen: FC = () => {
         >
           <AIHeader />
 
-          {/* LIMIT REACHED BANNER */}
           {limitReached && (
             <View style={styles.limitWrap}>
               <View style={styles.limitLeft}>
@@ -663,7 +659,6 @@ const FlorinScreen: FC = () => {
             </View>
           )}
 
-          {/* HEALTH LOW CONFIDENCE BANNER */}
           {mode === "health" && showHealthLow && (
             <View style={styles.healthLowWrap}>
               <View style={styles.healthLowLeft}>
@@ -671,7 +666,7 @@ const FlorinScreen: FC = () => {
                 <Text style={styles.healthLowText}>
                   Low confidence on this health assessment, so the result may be
                   inaccurate. Consider rescanning with clearer lighting and
-                  closer focus. 📸🩺
+                  closer focus.
                 </Text>
               </View>
 
@@ -688,7 +683,6 @@ const FlorinScreen: FC = () => {
             </View>
           )}
 
-          {/* PLANT LOW CONFIDENCE BANNER */}
           {mode === "plant" &&
             showLowConfidence &&
             confidence?.label === "Low" && (
@@ -698,7 +692,7 @@ const FlorinScreen: FC = () => {
                   <Text style={styles.lowConfidenceText}>
                     Low confidence: this scan may not match the real plant, so
                     details may be inaccurate. Try rescanning with clearer
-                    lighting and multiple angles. 📸🌿
+                    lighting and multiple angles.
                   </Text>
                 </View>
 
@@ -715,7 +709,6 @@ const FlorinScreen: FC = () => {
               </View>
             )}
 
-          {/* IMPORTANT: your SuggestionChips must accept these props */}
           <SuggestionChips
             mode={mode}
             plantName={plantName}
@@ -818,7 +811,6 @@ const styles = StyleSheet.create({
     fontSize: s(12),
   },
 
-  // LIMIT banner
   limitWrap: {
     marginHorizontal: s(12),
     marginTop: vs(10),
@@ -864,7 +856,6 @@ const styles = StyleSheet.create({
     fontSize: s(12),
   },
 
-  // Plant low confidence banner
   lowConfidenceWrap: {
     marginHorizontal: s(12),
     marginTop: vs(10),
@@ -894,7 +885,6 @@ const styles = StyleSheet.create({
   },
   lowConfidenceClose: { paddingTop: 2 },
 
-  // Health low confidence banner
   healthLowWrap: {
     marginHorizontal: s(12),
     marginTop: vs(10),

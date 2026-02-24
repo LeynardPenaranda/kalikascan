@@ -1,5 +1,5 @@
 import { FC } from "react";
-import { StyleSheet, View, Text } from "react-native";
+import { StyleSheet, View, Text, Image } from "react-native";
 import { AppColors } from "../../styles/colors";
 import AppheaderText from "../../components/ui/AppheaderText";
 import { s } from "react-native-size-matters";
@@ -8,6 +8,7 @@ import KalikasanLogo from "../../assets/images/KalikaScanLogo";
 import AppButton from "../../components/ui/AppButton";
 import { NavigationProp, useNavigation } from "@react-navigation/native";
 import { AuthStackParamList } from "../../types/navigation";
+import PartnershipLogoRow from "../../components/ui/PartnershipLogoRow";
 
 interface Props {}
 
@@ -26,6 +27,12 @@ const IntroScreen: FC<Props> = (props) => {
       </View>
       <View style={styles.logoContainer}>
         <KalikasanLogo />
+      </View>
+      <View>
+        <AppText style={{ alignSelf: "center", fontFamily: "Poppins-Bold" }}>
+          In Partnership With
+        </AppText>
+        <PartnershipLogoRow />
       </View>
       <View style={styles.buttonContainer}>
         <AppButton
@@ -64,6 +71,13 @@ const styles = StyleSheet.create({
     gap: s(10),
     paddingBottom: s(20),
     paddingHorizontal: s(15),
+  },
+  allLogoContainer: {
+    flexDirection: "row",
+    gap: s(5),
+    width: "100%",
+    alignItems: "center",
+    justifyContent: "center",
   },
 });
 

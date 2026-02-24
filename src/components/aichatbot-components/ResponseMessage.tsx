@@ -1,3 +1,4 @@
+// components/aichatbot-components/ResponseMessage.tsx
 import React, { FC, memo, useEffect, useMemo, useRef } from "react";
 import { StyleSheet, View, Text, Image, Animated } from "react-native";
 import { s, vs } from "react-native-size-matters";
@@ -11,16 +12,16 @@ interface Props {
   animateTyping?: boolean;
 }
 
-/**
- *  Optional: ensure readable spacing
- */
+// ✅ same readability rules as FlorinScreen
 function formatReadable(text: string) {
   let t = String(text ?? "");
+
   t = t
     .replace(/\r\n/g, "\n")
     .replace(/[ \t]+\n/g, "\n")
     .replace(/[ \t]{2,}/g, " ")
     .trim();
+
   t = t.replace(/\n{3,}/g, "\n\n");
 
   const abbreviations = [
@@ -35,12 +36,14 @@ function formatReadable(text: string) {
     "Jr.",
   ];
   const token = "§§";
+
   abbreviations.forEach((a) => {
     const safe = a.replace(/\./g, token);
     t = t.split(a).join(safe);
   });
 
-  t = t.replace(/([.!?])\s+(?=[A-Z0-9\u{1F300}-\u{1FAFF}])/gu, "$1\n\n");
+  // ✅ add spacing after sentences (blank line) ONLY for '.' and '!'
+  t = t.replace(/([.!])\s+(?=[A-Z0-9])/g, "$1\n\n");
 
   abbreviations.forEach((a) => {
     const safe = a.replace(/\./g, token);
@@ -50,17 +53,23 @@ function formatReadable(text: string) {
   return t.trim();
 }
 
+// ✅ remove final trailing question mark only if it ends the whole message
+function removeEndingQuestionMark(text: string) {
+  return String(text ?? "").replace(/\?\s*$/, "");
+}
+
 const ResponseMessageComponent: FC<Props> = ({
   messageId,
   message,
   isSkeleton,
   animateTyping,
 }) => {
-  // avoid recreating Animated.Value
   const opacity = useRef(new Animated.Value(0.35)).current;
 
-  // format only when message changes
-  const prettyMessage = useMemo(() => formatReadable(message), [message]);
+  const prettyMessage = useMemo(
+    () => removeEndingQuestionMark(formatReadable(message)),
+    [message],
+  );
 
   useEffect(() => {
     if (!isSkeleton) return;
@@ -107,7 +116,7 @@ const ResponseMessageComponent: FC<Props> = ({
             </View>
           ) : animateTyping ? (
             <TypingEffect
-              runId={messageId} // typing runs once per message id
+              runId={messageId}
               text={prettyMessage}
               style={styles.messageText}
               speedMs={60}
@@ -121,10 +130,6 @@ const ResponseMessageComponent: FC<Props> = ({
   );
 };
 
-/**
- * Memoize so FlatList does NOT re-render unchanged bubbles
- * This is the main fix for VirtualizedList warnings.
- */
 const ResponseMessage = memo(ResponseMessageComponent, (prev, next) => {
   return (
     prev.messageId === next.messageId &&
@@ -171,7 +176,7 @@ const styles = StyleSheet.create({
     fontSize: s(16),
     color: "white",
     fontFamily: "Poppins-Medium",
-    lineHeight: vs(22), //  improves readability with new lines
+    lineHeight: vs(18),
   },
   skelLine: {
     height: vs(12),

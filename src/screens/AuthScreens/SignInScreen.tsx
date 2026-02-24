@@ -28,6 +28,7 @@ import {
 import ForgotPasswordButton from "../../components/ui/ForgotPasswordButton";
 import CustomGoogleButton from "./GoogleSignIn";
 import { markUserActive } from "../../api/fetch-firebase-docs/user/updateUserDocProfile";
+import PartnershipLogoRow from "../../components/ui/PartnershipLogoRow";
 
 interface Props {}
 
@@ -206,10 +207,12 @@ const SignInScreen: FC<Props> = () => {
     <ScrollView showsVerticalScrollIndicator={false}>
       <View style={styles.container}>
         <View>
+          <PartnershipLogoRow />
           <View style={styles.textContainer}>
             <AppheaderText style={{ fontSize: s(38) }}>
               Welcome Back!
             </AppheaderText>
+
             <AppText
               style={{
                 fontSize: s(15),
@@ -350,6 +353,13 @@ const styles = StyleSheet.create({
     gap: s(5),
     paddingHorizontal: s(10),
     paddingVertical: s(10),
+  },
+  allLogoContainer: {
+    flexDirection: "row",
+    gap: s(5),
+    width: "100%",
+    alignItems: "center",
+    justifyContent: "center",
   },
 });
 

@@ -253,7 +253,7 @@ const HomeScreen: FC = () => {
   }, [loadHealth]);
 
   // ---------------------------
-  // ✅ PULL-TO-REFRESH
+  //  PULL-TO-REFRESH
   // - refreshes health + relies on hooks to refetch plant/nearby if they listen to deps
   // - we also "nudge" location-based hooks by toggling a refreshTick
   // ---------------------------
@@ -442,7 +442,7 @@ const HomeScreen: FC = () => {
     [openHealthDetails],
   );
 
-  // ✅ use refreshTick to avoid TS unused var warning (and can help future hook deps)
+  //  use refreshTick to avoid TS unused var warning (and can help future hook deps)
   useEffect(() => {
     // no-op: refreshTick is a "nudge" value
   }, [refreshTick]);
@@ -457,7 +457,9 @@ const HomeScreen: FC = () => {
           </AppheaderText>
 
           {/* dynamic subtitle */}
-          <AppText style={{ color: "white" }}>{headerSubtitle}</AppText>
+          <AppText style={{ color: "white", fontSize: s(13) }}>
+            {headerSubtitle}
+          </AppText>
         </View>
 
         <TouchableOpacity onPress={goProfile}>
@@ -506,7 +508,7 @@ const HomeScreen: FC = () => {
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
-        // ✅ pull-to-refresh
+        //  pull-to-refresh
         refreshControl={
           <RefreshControl
             refreshing={refreshing}

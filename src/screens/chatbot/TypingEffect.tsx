@@ -5,14 +5,11 @@ import { StyleSheet, Text, TextStyle, StyleProp } from "react-native";
 interface Props {
   text: string;
   style?: StyleProp<TextStyle>;
-  speedMs?: number; // base speed
-  runId: string; // ✅ rerun only when this changes
+  speedMs?: number;
+  speedMultiplier?: number;
+  runId: string;
 }
 
-/**
- * ✅ Tokenize while preserving newline blocks.
- * Produces tokens like: ["Hello", "world", "\n\n", "Next", "sentence"]
- */
 function tokenizePreserveNewlines(input: string) {
   const t = String(input ?? "");
   if (!t.trim()) return [];
@@ -24,7 +21,7 @@ function tokenizePreserveNewlines(input: string) {
     if (!p) continue;
 
     if (p.startsWith("\n")) {
-      tokens.push(p); // "\n" or "\n\n"
+      tokens.push(p);
       continue;
     }
 
@@ -35,105 +32,94 @@ function tokenizePreserveNewlines(input: string) {
   return tokens;
 }
 
-/**
- * ✅ Build text efficiently:
- * - newline tokens append directly
- * - words get a space unless previous char is newline/space
- */
 function appendToken(prev: string, token: string) {
   if (!token) return prev;
-
-  if (token.startsWith("\n")) {
-    return prev + token;
-  }
+  if (token.startsWith("\n")) return prev + token;
 
   const needsSpace =
     prev.length > 0 && !prev.endsWith("\n") && !prev.endsWith(" ");
   return needsSpace ? `${prev} ${token}` : `${prev}${token}`;
 }
 
-const TypingEffect: FC<Props> = ({ text, style, speedMs = 60, runId }) => {
+const TypingEffect: FC<Props> = ({
+  text,
+  style,
+  speedMs = 60,
+  speedMultiplier = 2,
+  runId,
+}) => {
   const [displayText, setDisplayText] = useState("");
 
-  const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const cancelledRef = useRef(false);
 
   const tokens = useMemo(() => tokenizePreserveNewlines(text), [text]);
 
-  // ✅ Adaptive behavior (big performance win)
   const config = useMemo(() => {
     const count = tokens.length;
 
-    // If very short, just show instantly (no heavy animated typing)
     if (count <= 18) return { instant: true, tickMs: 0, step: 0 };
 
-    // For medium/long texts: type multiple tokens per tick
-    // This reduces re-render frequency A LOT.
-    const step = count > 220 ? 6 : count > 140 ? 4 : count > 80 ? 3 : 2;
+    // Keep it consistently “typing-like”
+    const step = 1; // 👈 important: 1 token per tick = smoothest
 
-    // Slow down a bit for long texts so it still “feels” like typing
-    const tickMs =
+    const baseTick =
       count > 220
-        ? Math.max(speedMs, 70)
+        ? Math.max(speedMs, 120)
         : count > 140
-          ? Math.max(speedMs, 65)
-          : Math.max(speedMs, 55);
+          ? Math.max(speedMs, 110)
+          : count > 80
+            ? Math.max(speedMs, 100)
+            : Math.max(speedMs, 90);
+
+    const tickMs = Math.round(baseTick * speedMultiplier);
 
     return { instant: false, tickMs, step };
-  }, [tokens.length, speedMs]);
+  }, [tokens.length, speedMs, speedMultiplier]);
 
   useEffect(() => {
-    // stop any prior run
     cancelledRef.current = false;
-    if (intervalRef.current) {
-      clearInterval(intervalRef.current);
-      intervalRef.current = null;
+
+    if (timerRef.current) {
+      clearTimeout(timerRef.current);
+      timerRef.current = null;
     }
 
-    // reset on new run
     setDisplayText("");
-
     if (tokens.length === 0) return;
 
-    // ✅ instant mode for short replies
     if (config.instant) {
-      // join tokens with correct spacing/newlines
       let out = "";
       for (const tk of tokens) out = appendToken(out, tk);
       setDisplayText(out);
       return;
     }
 
-    // show first chunk immediately
     let index = 0;
     let current = "";
 
-    const pushChunk = () => {
+    const tick = () => {
+      if (cancelledRef.current) return;
+
       const end = Math.min(tokens.length, index + config.step);
       for (; index < end; index++) {
         current = appendToken(current, tokens[index]);
       }
       setDisplayText(current);
 
-      if (index >= tokens.length && intervalRef.current) {
-        clearInterval(intervalRef.current);
-        intervalRef.current = null;
+      if (index < tokens.length) {
+        timerRef.current = setTimeout(tick, config.tickMs);
       }
     };
 
-    // first paint
-    pushChunk();
-
-    intervalRef.current = setInterval(() => {
-      if (cancelledRef.current) return;
-      pushChunk();
-    }, config.tickMs);
+    // start
+    tick();
 
     return () => {
       cancelledRef.current = true;
-      if (intervalRef.current) {
-        clearInterval(intervalRef.current);
-        intervalRef.current = null;
+      if (timerRef.current) {
+        clearTimeout(timerRef.current);
+        timerRef.current = null;
       }
     };
   }, [runId, tokens, config.instant, config.step, config.tickMs]);

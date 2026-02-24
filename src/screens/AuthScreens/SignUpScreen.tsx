@@ -23,6 +23,7 @@ import {
 } from "../../api/fetch-firebase-docs/getUserDocument";
 import CustomGoogleButton from "./GoogleSignIn";
 import { markUserActive } from "../../api/fetch-firebase-docs/user/updateUserDocProfile";
+import PartnershipLogoRow from "../../components/ui/PartnershipLogoRow";
 
 const signUpSchema = yup
   .object({
@@ -75,20 +76,20 @@ const SignUpScreen: FC<Props> = () => {
         password,
       );
 
-      // ✅ update firebase auth displayName
+      //  update firebase auth displayName
       if (username) {
         await updateProfile(userCredential.user, {
           displayName: username,
         });
       }
 
-      // ✅ Ensure Firestore doc exists (with default role + admin fields)
+      //  Ensure Firestore doc exists (with default role + admin fields)
       await createUserDocumentIfNotExists(userCredential.user);
 
-      // ✅ Mark active for admin dashboard (Active users today)
+      //  Mark active for admin dashboard (Active users today)
       await markUserActive(userCredential.user.uid);
 
-      // ✅ Fetch Firestore user doc (role, banned, etc.)
+      //  Fetch Firestore user doc (role, banned, etc.)
       const firestoreUser = await getUserDocument(userCredential.user.uid);
 
       // Optional: if you added banned field and want to block immediately
@@ -102,7 +103,7 @@ const SignUpScreen: FC<Props> = () => {
         return;
       }
 
-      // ✅ Dispatch to Redux including role
+      //  Dispatch to Redux including role
       dispatch(
         setUserData({
           uid: firestoreUser?.uid || userCredential.user.uid,
@@ -157,6 +158,7 @@ const SignUpScreen: FC<Props> = () => {
     <ScrollView showsVerticalScrollIndicator={false}>
       <View style={styles.container}>
         <View>
+          <PartnershipLogoRow />
           <View style={styles.textContainer}>
             <AppheaderText style={{ fontSize: s(38) }}>
               Join KalikaScan
@@ -272,7 +274,7 @@ const SignUpScreen: FC<Props> = () => {
 
 const styles = StyleSheet.create({
   container: {
-    flex: 1,
+    flexGrow: 1,
     paddingTop: s(20),
     paddingHorizontal: s(10),
     justifyContent: "space-around",
@@ -281,7 +283,7 @@ const styles = StyleSheet.create({
     width: "100%",
     alignItems: "center",
     justifyContent: "center",
-    paddingVertical: s(20),
+    paddingVertical: s(10),
   },
   formContainer: {
     width: "100%",
@@ -302,6 +304,13 @@ const styles = StyleSheet.create({
     gap: s(5),
     paddingHorizontal: s(10),
     paddingVertical: s(10),
+  },
+  allLogoContainer: {
+    flexDirection: "row",
+    gap: s(5),
+    width: "100%",
+    alignItems: "center",
+    justifyContent: "center",
   },
 });
 
