@@ -836,7 +836,7 @@ export async function toggleLikeMapScan(params: {
   }
 }
 
-/** Toggle expert validate */
+/** Toggle expert validate + notify post owner */
 export async function toggleExpertValidate(params: {
   postId: string;
   expertUid: string;
@@ -864,9 +864,27 @@ export async function toggleExpertValidate(params: {
     expertValidatedBy: nextValidated,
     invalidatedByExpert: nextInvalidated,
   });
+
+  // 🔔 notify only when expert just VALIDATED (not when removed)
+  const postOwnerUid = data.uid;
+  const justValidated = !alreadyValidated;
+
+  if (justValidated && postOwnerUid && postOwnerUid !== params.expertUid) {
+    const expertLabel =
+      expertSnap?.displayName?.trim() ||
+      expertSnap?.email?.trim() ||
+      "An expert";
+
+    await sendIndiePush({
+      toUid: postOwnerUid,
+      title: "Post validated ✅",
+      message: `${expertLabel} validated your post.`,
+      pushData: { type: "map_expert_validated", postId: params.postId },
+    });
+  }
 }
 
-/** Toggle expert invalidate */
+/** Toggle expert invalidate + notify post owner */
 export async function toggleExpertInvalidate(params: {
   postId: string;
   expertUid: string;
@@ -896,4 +914,22 @@ export async function toggleExpertInvalidate(params: {
     invalidatedByExpert: nextInvalidated,
     expertValidatedBy: nextValidated,
   });
+
+  // 🔔 notify only when expert just INVALIDATED (not when removed)
+  const postOwnerUid = data.uid;
+  const justInvalidated = !alreadyInvalidated;
+
+  if (justInvalidated && postOwnerUid && postOwnerUid !== params.expertUid) {
+    const expertLabel =
+      expertSnap?.displayName?.trim() ||
+      expertSnap?.email?.trim() ||
+      "An expert";
+
+    await sendIndiePush({
+      toUid: postOwnerUid,
+      title: "Post invalidated ❌",
+      message: `${expertLabel} invalidated your post.`,
+      pushData: { type: "map_expert_invalidated", postId: params.postId },
+    });
+  }
 }
