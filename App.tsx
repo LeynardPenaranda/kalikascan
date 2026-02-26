@@ -14,10 +14,16 @@ import { useFonts } from "expo-font";
 import * as SplashScreen from "expo-splash-screen";
 import { useEffect } from "react";
 import { PersistGate } from "redux-persist/integration/react";
+import registerNNPushToken from "native-notify";
+import { setupNotificationsUI } from "./src/config/notifications";
 
 SplashScreen.preventAutoHideAsync();
 
 export default function App() {
+  registerNNPushToken(33429, "s7bde6bMTMDmIHrpD4dk7b");
+  useEffect(() => {
+    setupNotificationsUI();
+  }, []);
   const [fontsLoaded] = useFonts({
     "Poppins-Light": require("./src/assets/fonts/Poppins-Light.ttf"),
     "Poppins-Medium": require("./src/assets/fonts/Poppins-Medium.ttf"),

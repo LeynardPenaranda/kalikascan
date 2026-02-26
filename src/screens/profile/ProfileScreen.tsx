@@ -39,13 +39,7 @@ import { formatDate } from "../../utils/formatDate";
 import { AppColors } from "../../styles/colors";
 import * as ImagePicker from "expo-image-picker";
 import * as Linking from "expo-linking";
-import {
-  getUserProfilePhotoMeta,
-  addUploadedProfilePhoto,
-  setCurrentProfilePhoto,
-  PROFILE_PHOTO_MAX_UPLOADS,
-} from "../../api/profilePhotos";
-import { uploadToCloudinaryUserProfile } from "../../api/cloudinary/cloudinaryProfile";
+
 import Avatar from "../../components/ui/Avatar";
 
 import {
@@ -67,10 +61,27 @@ import ApplyExpertModal, {
 } from "../../components/ApplyExpertModal";
 import PartnershipLogoRow from "../../components/ui/PartnershipLogoRow";
 
+// ✅ Next.js backend call
+import { replaceProfilePhotoViaNext } from "../../api/profilePhotoReplace";
+
 const DEFAULT_AVATAR =
   "https://res.cloudinary.com/dn2iechhl/image/upload/v1770614019/dnvu5qi7voondxp2zpmg.png";
 
 type ExpertApplyUiStatus = "none" | "pending" | "rejected" | "approved";
+
+function getApiBaseUrlOrThrow(): string {
+  // Expo env might be undefined if Metro/dev-client didn't rebuild
+  const raw = process.env.EXPO_PUBLIC_API_BASE_URL;
+
+  if (!raw || typeof raw !== "string") {
+    throw new Error(
+      "Missing EXPO_PUBLIC_API_BASE_URL. Restart Metro with `npx expo start -c` and rebuild dev-client if needed.",
+    );
+  }
+
+  // trim trailing slashes
+  return raw.replace(/\/+$/, "");
+}
 
 const ProfileScreen: FC = () => {
   const navigation = useNavigation<NavigationProp<AuthStackParamList>>();
@@ -92,11 +103,9 @@ const ProfileScreen: FC = () => {
   // screen-level loader
   const [openingModal, setOpeningModal] = useState(false);
 
-  // Photo modal state
+  // Photo modal state (simplified)
   const [pickerOpen, setPickerOpen] = useState(false);
   const [pickerLoading, setPickerLoading] = useState(false);
-  const [savedUrls, setSavedUrls] = useState<string[]>([]);
-  const [uploadCount, setUploadCount] = useState<number>(0);
 
   // Name modal state
   const [nameOpen, setNameOpen] = useState(false);
@@ -107,12 +116,11 @@ const ProfileScreen: FC = () => {
   const [expertApplying, setExpertApplying] = useState(false);
   const [expertModalOpen, setExpertModalOpen] = useState(false);
 
-  //  NEW: expert application status from Firestore
+  // expert application status
   const [expertApplyStatus, setExpertApplyStatus] =
     useState<ExpertApplyUiStatus>("none");
   const [loadingExpertStatus, setLoadingExpertStatus] = useState(false);
 
-  const remaining = Math.max(0, PROFILE_PHOTO_MAX_UPLOADS - uploadCount);
   const isExpert = role === "expert";
   const roleLabel = isExpert ? "Expert" : "Explorer";
 
@@ -120,11 +128,10 @@ const ProfileScreen: FC = () => {
     return localImageUrl ?? imageUrl ?? null;
   }, [localImageUrl, imageUrl]);
 
-  //  Load latest expert application status (from per-user mirror)
+  // Load latest expert application status
   const refreshExpertApplyStatus = useCallback(async () => {
     if (!uid) return;
 
-    // If already expert, no need to show apply state
     if (isExpert) {
       setExpertApplyStatus("approved");
       return;
@@ -134,7 +141,6 @@ const ProfileScreen: FC = () => {
     try {
       const apps = await fetchMyExpertApplications(uid, 1);
       const latest = apps?.[0];
-
       const status = (latest?.status ?? null) as ExpertApplicationStatus | null;
 
       if (status === "pending") setExpertApplyStatus("pending");
@@ -142,7 +148,6 @@ const ProfileScreen: FC = () => {
       else if (status === "approved") setExpertApplyStatus("approved");
       else setExpertApplyStatus("none");
     } catch (e: any) {
-      // If read fails (permissions), keep button usable, but don't crash UI
       console.log("refreshExpertApplyStatus error:", e?.message ?? e);
       setExpertApplyStatus("none");
     } finally {
@@ -154,31 +159,16 @@ const ProfileScreen: FC = () => {
     refreshExpertApplyStatus();
   }, [refreshExpertApplyStatus]);
 
-  const loadProfilePhotos = useCallback(async () => {
-    if (!uid) return;
-    setPickerLoading(true);
-    try {
-      const meta = await getUserProfilePhotoMeta(uid);
-      setSavedUrls(meta.profilePhotoUrls ?? []);
-      setUploadCount(meta.profilePhotoUploadCount ?? 0);
-    } catch (e: any) {
-      console.log("loadProfilePhotos error:", e?.message ?? e);
-    } finally {
-      setPickerLoading(false);
-    }
-  }, [uid]);
-
   const openPhotoModal = useCallback(async () => {
     if (!uid) return;
 
     setOpeningModal(true);
     try {
       setPickerOpen(true);
-      await loadProfilePhotos();
     } finally {
       setOpeningModal(false);
     }
-  }, [uid, loadProfilePhotos]);
+  }, [uid]);
 
   const closePhotoModal = useCallback(() => {
     setPickerOpen(false);
@@ -219,49 +209,8 @@ const ProfileScreen: FC = () => {
     [uid, role, email],
   );
 
-  const handlePickExisting = useCallback(
-    async (url: string) => {
-      if (!uid) return;
-
-      setPickerLoading(true);
-      try {
-        await setCurrentProfilePhoto(uid, url);
-
-        // update user doc
-        await updateUserDocProfile({ uid, photoURL: url });
-
-        await propagateUserSnapshotToMapScans({
-          uid,
-          username: displayName ?? "Unknown",
-          photoURL: url,
-          role: (role ?? "regular") as "regular" | "expert",
-        });
-
-        await trySyncComments(displayName ?? "Unknown", url);
-
-        setLocalImageUrl(url);
-        dispatch(setImageUrl(url));
-        closePhotoModal();
-      } catch (e: any) {
-        console.log("handlePickExisting error:", e?.message ?? e);
-        Alert.alert("Oops", e?.message ?? "Failed to update profile photo.");
-      } finally {
-        setPickerLoading(false);
-      }
-    },
-    [uid, closePhotoModal, dispatch, displayName, role, trySyncComments],
-  );
-
   const handleUploadNew = useCallback(async () => {
     if (!uid) return;
-
-    if (uploadCount >= PROFILE_PHOTO_MAX_UPLOADS) {
-      Alert.alert(
-        "Limit reached",
-        `You already used ${PROFILE_PHOTO_MAX_UPLOADS}/${PROFILE_PHOTO_MAX_UPLOADS} profile uploads.`,
-      );
-      return;
-    }
 
     const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
     if (!perm.granted) {
@@ -273,71 +222,55 @@ const ProfileScreen: FC = () => {
       mediaTypes: ["images"],
       allowsEditing: true,
       aspect: [1, 1],
-      quality: 0.85,
+      quality: 0.6, // reduce size a bit (helps network / payload)
+      base64: true,
     });
 
     if (result.canceled) return;
 
-    const uri = result.assets?.[0]?.uri;
-    if (!uri) return;
+    const asset = result.assets?.[0];
+    if (!asset?.base64) {
+      Alert.alert("Oops", "Could not read image data. Try again.");
+      return;
+    }
 
     setPickerLoading(true);
     try {
-      const uploaded = await uploadToCloudinaryUserProfile(uri, uid);
+      const API_BASE = getApiBaseUrlOrThrow();
 
-      const updated = await addUploadedProfilePhoto({
-        uid,
-        newUrl: uploaded.secureUrl,
+      const uploaded = await replaceProfilePhotoViaNext({
+        baseUrl: API_BASE,
+        imageBase64: asset.base64,
+        mimeType: asset.mimeType ?? "image/jpeg",
       });
 
-      await updateUserDocProfile({ uid, photoURL: uploaded.secureUrl });
+      await updateUserDocProfile({
+        uid,
+        photoURL: uploaded.photoURL,
+        photoPublicId: uploaded.photoPublicId,
+      });
 
       await propagateUserSnapshotToMapScans({
         uid,
         username: displayName ?? "Unknown",
-        photoURL: uploaded.secureUrl,
+        photoURL: uploaded.photoURL,
         role: (role ?? "regular") as "regular" | "expert",
       });
 
-      await trySyncComments(displayName ?? "Unknown", uploaded.secureUrl);
+      await trySyncComments(displayName ?? "Unknown", uploaded.photoURL);
 
-      setLocalImageUrl(uploaded.secureUrl);
-      dispatch(setImageUrl(uploaded.secureUrl));
+      setLocalImageUrl(uploaded.photoURL);
+      dispatch(setImageUrl(uploaded.photoURL));
 
-      setSavedUrls(updated.profilePhotoUrls);
-      setUploadCount(updated.profilePhotoUploadCount);
-
-      Alert.alert(
-        "Profile updated",
-        `You have ${Math.max(
-          0,
-          PROFILE_PHOTO_MAX_UPLOADS - updated.profilePhotoUploadCount,
-        )}/${PROFILE_PHOTO_MAX_UPLOADS} uploads remaining.`,
-      );
-
+      Alert.alert("Profile updated", "Your profile photo has been updated.");
       closePhotoModal();
     } catch (e: any) {
       console.log("handleUploadNew error:", e?.message ?? e);
-      if (String(e?.message).includes("PROFILE_UPLOAD_LIMIT_REACHED")) {
-        Alert.alert(
-          "Limit reached",
-          `You already used ${PROFILE_PHOTO_MAX_UPLOADS}/${PROFILE_PHOTO_MAX_UPLOADS} profile uploads.`,
-        );
-      } else {
-        Alert.alert("Upload failed", e?.message ?? "Something went wrong.");
-      }
+      Alert.alert("Upload failed", e?.message ?? "Something went wrong.");
     } finally {
       setPickerLoading(false);
     }
-  }, [
-    uid,
-    uploadCount,
-    closePhotoModal,
-    dispatch,
-    displayName,
-    role,
-    trySyncComments,
-  ]);
+  }, [uid, dispatch, displayName, role, trySyncComments, closePhotoModal]);
 
   const handleSaveDisplayName = useCallback(async () => {
     if (!uid) return;
@@ -383,7 +316,6 @@ const ProfileScreen: FC = () => {
     closeNameModal,
   ]);
 
-  //  Button UI based on status
   const applyBtnUi = useMemo(() => {
     if (isExpert || expertApplyStatus === "approved") {
       return {
@@ -418,7 +350,6 @@ const ProfileScreen: FC = () => {
       };
     }
 
-    // none
     return {
       label: "Apply",
       icon: "paper-plane-outline" as const,
@@ -432,13 +363,11 @@ const ProfileScreen: FC = () => {
   const handleApplyForExpert = useCallback(() => {
     if (!uid) return;
 
-    // already expert
     if (isExpert) {
       Alert.alert("You're already an Expert", "No action needed.");
       return;
     }
 
-    // block if already applied or rejected/approved
     if (expertApplyStatus === "pending") return;
     if (expertApplyStatus === "rejected") return;
     if (expertApplyStatus === "approved") return;
@@ -498,7 +427,6 @@ const ProfileScreen: FC = () => {
           note: (form.note ?? "").trim() || null,
         });
 
-        //  instantly reflect UI state
         setExpertApplyStatus("pending");
         setExpertModalOpen(false);
 
@@ -760,6 +688,7 @@ const ProfileScreen: FC = () => {
           In Partnership With
         </AppText>
         <PartnershipLogoRow />
+
         <TouchableOpacity onPress={handleLogout} style={styles.logoutBtn}>
           <AppheaderText style={{ color: "white" }}>Logout</AppheaderText>
         </TouchableOpacity>
@@ -822,7 +751,7 @@ const ProfileScreen: FC = () => {
         </Pressable>
       </Modal>
 
-      {/* Photo Picker Modal */}
+      {/* Photo Picker Modal (simplified) */}
       <Modal
         visible={pickerOpen}
         transparent
@@ -841,8 +770,7 @@ const ProfileScreen: FC = () => {
             </View>
 
             <Text style={[styles.sub, { marginTop: s(6) }]}>
-              Uploads used: {uploadCount}/{PROFILE_PHOTO_MAX_UPLOADS} •
-              Remaining: {remaining}
+              Choose a new photo. Your previous photo will be replaced.
             </Text>
 
             {pickerLoading ? (
@@ -851,64 +779,18 @@ const ProfileScreen: FC = () => {
               </View>
             ) : (
               <>
-                {savedUrls.length > 0 ? (
-                  <ScrollView
-                    style={{ maxHeight: vs(260), marginTop: s(10) }}
-                    showsVerticalScrollIndicator={false}
-                  >
-                    <View
-                      style={{
-                        flexDirection: "row",
-                        flexWrap: "wrap",
-                        gap: s(10),
-                      }}
-                    >
-                      {savedUrls.map((url) => (
-                        <TouchableOpacity
-                          key={url}
-                          onPress={() => handlePickExisting(url)}
-                        >
-                          <Avatar
-                            uri={url}
-                            size={78}
-                            style={{ borderRadius: s(12) } as any}
-                          />
-                        </TouchableOpacity>
-                      ))}
-                    </View>
-
-                    <Text style={[styles.sub, { marginTop: s(10) }]}>
-                      Tap a photo to use it.
-                    </Text>
-                  </ScrollView>
-                ) : (
-                  <View style={{ marginTop: s(14) }}>
-                    <Text style={styles.sub}>
-                      No saved profile photos yet. You can upload up to{" "}
-                      {PROFILE_PHOTO_MAX_UPLOADS} photos.
-                    </Text>
-                  </View>
-                )}
+                <View style={{ marginTop: s(12), alignItems: "center" }}>
+                  <Avatar uri={avatarUri} size={92} />
+                </View>
 
                 <TouchableOpacity
                   onPress={handleUploadNew}
-                  disabled={
-                    uploadCount >= PROFILE_PHOTO_MAX_UPLOADS || pickerLoading
-                  }
-                  style={[
-                    styles.uploadBtn,
-                    uploadCount >= PROFILE_PHOTO_MAX_UPLOADS && {
-                      opacity: 0.5,
-                    },
-                  ]}
+                  disabled={pickerLoading}
+                  style={[styles.uploadBtn, pickerLoading && { opacity: 0.6 }]}
                 >
-                  <Ionicons
-                    name="cloud-upload-outline"
-                    size={18}
-                    color="white"
-                  />
+                  <Ionicons name="image-outline" size={18} color="white" />
                   <Text style={{ color: "white", fontFamily: "Poppins-Bold" }}>
-                    Upload new photo
+                    Choose new photo
                   </Text>
                 </TouchableOpacity>
               </>
@@ -1008,7 +890,6 @@ const styles = StyleSheet.create({
     gap: s(8),
   },
 
-  //  Apply button variants
   applyBtn: {
     height: vs(40),
     paddingHorizontal: s(12),

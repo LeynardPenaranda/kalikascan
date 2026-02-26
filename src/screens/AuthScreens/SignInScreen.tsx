@@ -160,36 +160,45 @@ const SignInScreen: FC<Props> = () => {
         }),
       );
     } catch (error: any) {
+      // 🔥 FULL DEBUG LOG
+      console.log("========== LOGIN ERROR ==========");
+      console.log("Code:", error?.code);
+      console.log("Message:", error?.message);
+      console.log("Name:", error?.name);
+      console.log("Stack:", error?.stack);
+      console.log("Raw Error:", error);
+      console.log("=================================");
+
       let errorMessage = "An error occurred. Please try again.";
       let descriptionMessage =
-        "Something went wrong. Check your credentials carefully and try again.";
+        error?.message ||
+        "Something went wrong. Check your credentials carefully.";
 
       switch (error?.code) {
         case "auth/user-not-found":
           errorMessage = "No account found with this email.";
-          descriptionMessage =
-            "We couldn’t find an account with this email. Please double-check your email or create a new account.";
+          descriptionMessage = "We couldn’t find an account with this email.";
           break;
+
         case "auth/wrong-password":
         case "auth/invalid-credential":
-          errorMessage = "Incorrect credentials. Please try again.";
-          descriptionMessage =
-            "Hmm, that credentials doesn’t seem right. Try again carefully or reset it if you forgot.";
+          errorMessage = "Incorrect credentials.";
+          descriptionMessage = "The email or password is incorrect.";
           break;
+
         case "auth/invalid-email":
-          errorMessage = "The email address is invalid.";
-          descriptionMessage =
-            "That email doesn’t look correct. Please check for typos (example@example.com).";
+          errorMessage = "Invalid email.";
+          descriptionMessage = "Please check the email format.";
           break;
+
         case "auth/user-disabled":
-          errorMessage = "This account has been disabled by an admin.";
-          descriptionMessage =
-            "This account is currently disabled. Reach out to support if you think this is a mistake.";
+          errorMessage = "Account disabled.";
+          descriptionMessage = "This account has been disabled.";
           break;
+
         case "auth/too-many-requests":
-          errorMessage = "Too many attempts. Please try again later.";
-          descriptionMessage =
-            "We’ve detected multiple attempts. Please wait a few minutes and try again.";
+          errorMessage = "Too many attempts.";
+          descriptionMessage = "Please wait before trying again.";
           break;
       }
 

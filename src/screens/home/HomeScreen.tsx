@@ -19,6 +19,8 @@ import {
   Keyboard,
   Pressable,
   RefreshControl,
+  AppState,
+  AppStateStatus,
 } from "react-native";
 import { s, vs } from "react-native-size-matters";
 import { AppColors } from "../../styles/colors";
@@ -27,13 +29,16 @@ import {
   FontAwesome,
   FontAwesome5,
   Ionicons,
-  MaterialIcons,
 } from "@expo/vector-icons";
 import { useSelector } from "react-redux";
 import { RootState } from "../../store/store";
 import AppheaderText from "../../components/ui/AppheaderText";
 import AppText from "../../components/ui/AppText";
-import { NavigationProp, useNavigation } from "@react-navigation/native";
+import {
+  NavigationProp,
+  useFocusEffect,
+  useNavigation,
+} from "@react-navigation/native";
 import { NavigationStackParamList } from "../../types/navigation";
 
 import useLocation from "../../hooks/useLocation";
@@ -167,7 +172,6 @@ function getHealthCardLabel(doc: HealthAssessmentDoc) {
   }
 
   const suggestions = getDiseaseSuggestions(doc);
-  // If API gave suggestions, use that count; else fall back to topDisease existence as 1.
   const count =
     suggestions.length > 0 ? suggestions.length : doc.topDisease ? 1 : 0;
 
@@ -187,9 +191,16 @@ const HomeScreen: FC = () => {
     (state: RootState) => state.userSlice,
   );
 
-  const [search, setSearch] = useState("");
+  // ✅ Loader gate: if still no uid, show loader (avoids rendering stale home)
+  const [waitingForUser, setWaitingForUser] = useState(true);
 
-  // Proper ref type for RN TextInput
+  useEffect(() => {
+    // give auth state a small moment to hydrate (prevents flicker)
+    const t = setTimeout(() => setWaitingForUser(!uid), 150);
+    return () => clearTimeout(t);
+  }, [uid]);
+
+  const [search, setSearch] = useState("");
   const inputRef = useRef<TextInput>(null);
 
   // ---------------------------
@@ -212,17 +223,25 @@ const HomeScreen: FC = () => {
   // location
   const { latitude, longitude } = useLocation();
 
-  // recent plant scans
-  const { scans: recentScans, loading: loadingScans } =
-    useRecentPlantScans(uid);
+  // ---------------------------
+  // REFRESH "NUDGE"
+  // ---------------------------
+  const [refreshTick, setRefreshTick] = useState(0);
 
-  // nearby discoveries
+  // recent plant scans (hook must accept refreshKey as 2nd arg)
+  const { scans: recentScans, loading: loadingScans } = useRecentPlantScans(
+    uid,
+    refreshTick,
+  );
+
+  // nearby discoveries (hook must accept refreshKey in params as refreshKey)
   const { items: nearbyItems, loading: loadingNearby } = useNearbyDiscoveries({
     latitude,
     longitude,
     maxResults: 3,
     withinMeters: 5000,
-  });
+    refreshKey: refreshTick,
+  } as any);
 
   const discoveredCount = useMemo(
     () => computeDiscoveredCount(recentScans),
@@ -235,73 +254,96 @@ const HomeScreen: FC = () => {
   const [healthScans, setHealthScans] = useState<HealthAssessmentDoc[]>([]);
   const [loadingHealth, setLoadingHealth] = useState(true);
 
-  const loadHealth = useCallback(async () => {
-    if (!uid) {
-      setHealthScans([]);
-      setLoadingHealth(false);
-      return;
-    }
+  const loadHealth = useCallback(
+    async (opts?: { silent?: boolean }) => {
+      if (!uid) {
+        setHealthScans([]);
+        setLoadingHealth(false);
+        return;
+      }
 
-    try {
-      setLoadingHealth(true);
-      const data = await fetchHealthAssessmentScans(uid);
-      setHealthScans(data);
-    } catch (e) {
-      console.log("[Home] fetchHealthAssessmentScans failed:", e);
-      setHealthScans([]);
-    } finally {
-      setLoadingHealth(false);
-    }
-  }, [uid]);
+      try {
+        if (!opts?.silent) setLoadingHealth(true);
+        const data = await fetchHealthAssessmentScans(uid);
+        setHealthScans(data);
+      } catch (e) {
+        console.log("[Home] fetchHealthAssessmentScans failed:", e);
+        setHealthScans([]);
+      } finally {
+        if (!opts?.silent) setLoadingHealth(false);
+      }
+    },
+    [uid],
+  );
 
+  // ✅ One refresh function
+  const refreshAll = useCallback(
+    async (opts?: { silent?: boolean }) => {
+      if (!uid) return;
+      await loadHealth({ silent: opts?.silent ?? true });
+      setRefreshTick((t) => t + 1);
+    },
+    [uid, loadHealth],
+  );
+
+  // ---------------------------
+  // AUTO REFRESH TRIGGERS
+  // ---------------------------
+
+  // (1) when uid becomes available (login)
   useEffect(() => {
-    loadHealth();
-  }, [loadHealth]);
+    if (!uid) return;
+    setWaitingForUser(false);
+    refreshAll({ silent: false });
+  }, [uid, refreshAll]);
+
+  // (2) when user navigates back to this screen
+  useFocusEffect(
+    useCallback(() => {
+      refreshAll({ silent: true });
+    }, [refreshAll]),
+  );
+
+  // (3) refresh when app resumes
+  useEffect(() => {
+    const onAppStateChange = (next: AppStateStatus) => {
+      if (next === "active") refreshAll({ silent: true });
+    };
+    const sub = AppState.addEventListener("change", onAppStateChange);
+    return () => sub.remove();
+  }, [refreshAll]);
 
   // ---------------------------
   //  PULL-TO-REFRESH
-  // - refreshes health + relies on hooks to refetch plant/nearby if they listen to deps
-  // - we also "nudge" location-based hooks by toggling a refreshTick
   // ---------------------------
   const [refreshing, setRefreshing] = useState(false);
-  const [refreshTick, setRefreshTick] = useState(0);
-
-  // (optional) if your hooks accept deps, pass refreshTick to them.
-  // If they don’t, this still refreshes Health immediately.
-  // You can also modify the hooks later to include refreshTick in their effect deps.
 
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
     try {
-      // refresh health
-      await loadHealth();
-
-      // nudge other hook-driven sections (if their effects use deps)
-      setRefreshTick((t) => t + 1);
+      await refreshAll({ silent: false });
     } finally {
       setRefreshing(false);
     }
-  }, [loadHealth]);
+  }, [refreshAll]);
 
   // navigation
   const goProfile = useCallback(
     () => navigation.navigate("ProfileScreen" as any),
     [navigation],
   );
-
   const goGarden = useCallback(
     () => navigation.navigate("MyGardenScreen" as any),
     [navigation],
   );
-
   const goMap = useCallback(
     () => navigation.navigate("MapScreen" as any),
     [navigation],
   );
-
-  const goChatbotTab = useCallback(() => {
-    navigation.navigate("ChatbotScreen" as any);
-  }, [navigation]);
+  const goChatbotTab = useCallback(
+    () => navigation.navigate("ChatbotScreen" as any),
+    [navigation],
+  );
 
   // ---------------------------
   // MODAL OPEN/CLOSE (PLANT)
@@ -359,10 +401,7 @@ const HomeScreen: FC = () => {
 
     Keyboard.dismiss();
 
-    navigation.navigate("PlantSearchResultsScreen" as any, {
-      initialQuery: q,
-    });
-
+    navigation.navigate("PlantSearchResultsScreen" as any, { initialQuery: q });
     setSearch("");
 
     setTimeout(() => {
@@ -370,18 +409,12 @@ const HomeScreen: FC = () => {
     }, 350);
   }, [navigation, search]);
 
-  // ---------------------------
-  //  HEALTH CARD RENDERER (UPDATED)
-  // - shows pill label (Disease/Diseases/Healthy)
-  // - confidence badge percent-only
-  // ---------------------------
+  // HEALTH card renderer
   const renderHealth = useCallback(
     ({ item }: { item: HealthAssessmentDoc }) => {
       const accuracyProb = getHealthAccuracyProb(item);
       const confidence = getConfidence(accuracyProb);
-
       const label = getHealthCardLabel(item);
-
       const thumb = item.imageUrls?.[0];
 
       return (
@@ -406,7 +439,6 @@ const HomeScreen: FC = () => {
           </View>
 
           <View style={styles.hCardInfo}>
-            {/*  This replaces the old subtitle text */}
             <View
               style={[
                 styles.diseasePill,
@@ -424,7 +456,6 @@ const HomeScreen: FC = () => {
               </Text>
             </View>
 
-            {/*  percent-only confidence badge */}
             {confidence && (
               <View
                 style={[
@@ -448,10 +479,28 @@ const HomeScreen: FC = () => {
     [openHealthDetails],
   );
 
-  //  use refreshTick to avoid TS unused var warning (and can help future hook deps)
-  useEffect(() => {
-    // no-op: refreshTick is a "nudge" value
-  }, [refreshTick]);
+  // ✅ SHOW LOADER WHILE WAITING FOR USER/UID
+  if (waitingForUser) {
+    return (
+      <View
+        style={[
+          styles.container,
+          { alignItems: "center", justifyContent: "center" },
+        ]}
+      >
+        <ActivityIndicator size="large" color={AppColors.button} />
+        <Text
+          style={{
+            marginTop: 10,
+            color: "#666",
+            fontFamily: "Poppins-Regular",
+          }}
+        >
+          Loading your account...
+        </Text>
+      </View>
+    );
+  }
 
   return (
     <View style={styles.container}>
@@ -462,7 +511,6 @@ const HomeScreen: FC = () => {
             {greeting.label}, {firstName || "there"} {greeting.emoji}
           </AppheaderText>
 
-          {/* dynamic subtitle */}
           <AppText style={{ color: "white", fontSize: s(13) }}>
             {headerSubtitle}
           </AppText>
@@ -514,13 +562,12 @@ const HomeScreen: FC = () => {
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
-        //  pull-to-refresh
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
             onRefresh={onRefresh}
             tintColor={AppColors.button}
-            colors={[AppColors.button]} // Android
+            colors={[AppColors.button]}
           />
         }
       >
@@ -534,11 +581,9 @@ const HomeScreen: FC = () => {
               borderRadius: s(14),
               paddingVertical: vs(14),
               paddingHorizontal: s(16),
-
               flexDirection: "row",
               alignItems: "center",
               justifyContent: "space-between",
-
               elevation: s(8),
               shadowColor: "#000",
               shadowOpacity: 0.15,
@@ -546,14 +591,9 @@ const HomeScreen: FC = () => {
               shadowOffset: { width: 0, height: 6 },
             }}
           >
-            {/* Left: Text */}
             <View style={{ flex: 1, paddingRight: s(12) }}>
               <Text
-                style={{
-                  color: "white",
-                  fontSize: s(14),
-                  fontWeight: "700",
-                }}
+                style={{ color: "white", fontSize: s(14), fontWeight: "700" }}
                 numberOfLines={1}
               >
                 Scan Plant Health
@@ -571,7 +611,6 @@ const HomeScreen: FC = () => {
               </Text>
             </View>
 
-            {/* Right: Icons */}
             <View
               style={{ flexDirection: "row", alignItems: "center", gap: s(10) }}
             >
@@ -708,7 +747,7 @@ const HomeScreen: FC = () => {
 export default HomeScreen;
 
 // -----------------------------
-// Styles (UNCHANGED except added disease pill styles)
+// Styles
 // -----------------------------
 const styles = StyleSheet.create({
   container: {
@@ -810,7 +849,6 @@ const styles = StyleSheet.create({
     gap: vs(6),
   },
 
-  //  pill styles (added)
   diseasePill: {
     alignSelf: "flex-start",
     maxWidth: "100%",

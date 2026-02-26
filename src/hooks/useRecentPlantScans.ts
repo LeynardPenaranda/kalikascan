@@ -1,5 +1,4 @@
 import { useEffect, useState } from "react";
-
 import {
   collection,
   limit,
@@ -7,6 +6,7 @@ import {
   orderBy,
   query,
 } from "firebase/firestore";
+
 import { NearbyDiscovery, PlantScanHome } from "../types/home";
 import { db } from "../config/firebase";
 import { MapScanDoc } from "../api/fetch-firebase-docs/mapScans";
@@ -16,7 +16,14 @@ import {
   isValidCoord,
 } from "../utils/homeHelper";
 
-export function useRecentPlantScans(uid?: string | null) {
+/**
+ * Recent Plant Scans listener
+ * - refreshKey: any number you can bump to force re-subscribe (auto refresh on focus/login)
+ */
+export function useRecentPlantScans(
+  uid?: string | null,
+  refreshKey: number = 0,
+) {
   const [scans, setScans] = useState<PlantScanHome[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -51,18 +58,31 @@ export function useRecentPlantScans(uid?: string | null) {
     );
 
     return () => unsub();
-  }, [uid]);
+    //  refreshKey included so it re-subscribes when you bump it
+  }, [uid, refreshKey]);
 
   return { scans, loading };
 }
 
-export function useNearbyDiscoveries(params: {
+type NearbyParams = {
   latitude?: number | null;
   longitude?: number | null;
   maxResults?: number;
   withinMeters?: number;
-}) {
-  const { latitude, longitude, maxResults = 3, withinMeters = 5000 } = params;
+  /**
+   * bump this to force re-subscribe
+   */
+  refreshKey?: number;
+};
+
+export function useNearbyDiscoveries(params: NearbyParams) {
+  const {
+    latitude,
+    longitude,
+    maxResults = 3,
+    withinMeters = 5000,
+    refreshKey = 0,
+  } = params;
 
   const [items, setItems] = useState<NearbyDiscovery[]>([]);
   const [loading, setLoading] = useState(true);
@@ -135,7 +155,8 @@ export function useNearbyDiscoveries(params: {
     );
 
     return () => unsub();
-  }, [latitude, longitude, maxResults, withinMeters]);
+    //  refreshKey included so it re-subscribes when you bump it
+  }, [latitude, longitude, maxResults, withinMeters, refreshKey]);
 
   return { items, loading };
 }

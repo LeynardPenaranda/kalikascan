@@ -16,11 +16,13 @@ import {
   getDoc,
   where,
   writeBatch,
+  deleteDoc,
 } from "firebase/firestore";
 
 import type { PlantScanSummary } from "../../utils/plantIdSummary";
 import { getReadableLocation } from "../../utils/getReadableLocation";
 import { DEFAULT_AVATAR } from "../../constants/defaultAvatar";
+import { sendIndiePush } from "../notify";
 
 /**  Comment inside the post doc */
 export type MapScanComment = {
@@ -449,11 +451,189 @@ export async function addCommentToMapScan(params: {
     user: stripUndefined(safeUser),
     createdAt: serverTimestamp(),
     removed: false,
+    repliesCount: 0,
   });
 
   await updateDoc(doc(db, "map_scans", params.postId), {
     commentsCount: increment(1),
   });
+
+  //  1) get post owner uid
+  const postRef = doc(db, "map_scans", params.postId);
+  const postSnap = await getDoc(postRef);
+  const postOwnerUid = postSnap.exists() ? (postSnap.data() as any).uid : null;
+
+  //  2) only notify if not self
+  if (postOwnerUid && postOwnerUid !== params.uid) {
+    const name = safeUser.displayName ?? "Someone";
+    await sendIndiePush({
+      toUid: postOwnerUid,
+      title: "New comment 💬",
+      message: `${name} commented on your post.`,
+      pushData: { type: "map_comment", postId: params.postId },
+    });
+  }
+}
+
+/**  ADD REPLY (FIXED: exported) */
+export async function addReplyToComment(params: {
+  postId: string;
+  commentId: string;
+  uid: string;
+  text: string;
+  user: CommentUserSnapshot; // ignored
+}) {
+  const trimmed = params.text.trim();
+  if (!trimmed) return;
+
+  if (!params.postId) throw new Error("Missing postId");
+  if (!params.commentId) throw new Error("Missing commentId");
+  if (!params.uid) throw new Error("Missing uid");
+
+  const safeUser = await getLatestCommentUserSnapshot(params.uid);
+
+  // 1) add reply doc
+  await addDoc(
+    collection(
+      db,
+      "map_scans",
+      params.postId,
+      "comments",
+      params.commentId,
+      "replies",
+    ),
+    {
+      uid: params.uid,
+      text: trimmed,
+      user: stripUndefined(safeUser),
+      createdAt: serverTimestamp(),
+      removed: false,
+    },
+  );
+
+  // 2) increment BOTH:
+  //    - comment.repliesCount
+  //    - post.commentsCount (so it includes replies)
+  const batch = writeBatch(db);
+
+  batch.update(
+    doc(db, "map_scans", params.postId, "comments", params.commentId),
+    { repliesCount: increment(1) },
+  );
+
+  batch.update(doc(db, "map_scans", params.postId), {
+    commentsCount: increment(1),
+  });
+
+  await batch.commit();
+
+  // notify comment owner
+  const commentRef = doc(
+    db,
+    "map_scans",
+    params.postId,
+    "comments",
+    params.commentId,
+  );
+  const commentSnap = await getDoc(commentRef);
+  const commentOwnerUid = commentSnap.exists()
+    ? (commentSnap.data() as any).uid
+    : null;
+
+  if (commentOwnerUid && commentOwnerUid !== params.uid) {
+    const name = safeUser.displayName ?? "Someone";
+    await sendIndiePush({
+      toUid: commentOwnerUid,
+      title: "New reply 💬",
+      message: `${name} replied to your comment.`,
+      pushData: {
+        type: "map_reply",
+        postId: params.postId,
+        commentId: params.commentId,
+      },
+    });
+  }
+}
+
+/**  DELETE ONE REPLY (FIXED: exported) */
+export async function deleteReplyFromComment(params: {
+  postId: string;
+  commentId: string;
+  replyId: string;
+}) {
+  if (!params.postId) throw new Error("Missing postId");
+  if (!params.commentId) throw new Error("Missing commentId");
+  if (!params.replyId) throw new Error("Missing replyId");
+
+  const replyRef = doc(
+    db,
+    "map_scans",
+    params.postId,
+    "comments",
+    params.commentId,
+    "replies",
+    params.replyId,
+  );
+
+  const batch = writeBatch(db);
+
+  batch.delete(replyRef);
+
+  batch.update(
+    doc(db, "map_scans", params.postId, "comments", params.commentId),
+    { repliesCount: increment(-1) },
+  );
+
+  batch.update(doc(db, "map_scans", params.postId), {
+    commentsCount: increment(-1),
+  });
+
+  await batch.commit();
+}
+
+/**  DELETE COMMENT (and all its replies) (FIXED: exported) */
+export async function deleteCommentFromMapScan(params: {
+  postId: string;
+  commentId: string;
+}) {
+  if (!params.postId) throw new Error("Missing postId");
+  if (!params.commentId) throw new Error("Missing commentId");
+
+  const commentRef = doc(
+    db,
+    "map_scans",
+    params.postId,
+    "comments",
+    params.commentId,
+  );
+  const repliesRef = collection(
+    db,
+    "map_scans",
+    params.postId,
+    "comments",
+    params.commentId,
+    "replies",
+  );
+
+  const repliesSnap = await getDocs(repliesRef);
+  const replyCount = repliesSnap.size;
+
+  const batch = writeBatch(db);
+
+  // delete all replies
+  repliesSnap.docs.forEach((r) => batch.delete(r.ref));
+
+  // delete comment
+  batch.delete(commentRef);
+
+  // decrement post counter by (comment + replies)
+  batch.update(doc(db, "map_scans", params.postId), {
+    commentsCount: increment(-(1 + replyCount)),
+  });
+
+  await batch.commit();
+
+  return { ok: true as const, deletedReplies: replyCount };
 }
 
 /**  Admin-friendly: “remove harmful advice/spam” without hard delete */
@@ -499,6 +679,7 @@ export async function softRemoveReply(params: {
     },
   );
 }
+
 //  Delete map scan by uniquePostKey (used by MyGardenScreen)
 export async function deleteMapScanByUniquePostKey(params: {
   uid: string;
@@ -640,6 +821,19 @@ export async function toggleLikeMapScan(params: {
   await updateDoc(ref, {
     likes: alreadyLiked ? arrayRemove(params.uid) : arrayUnion(params.uid),
   });
+
+  //  notify only when user just liked
+  const postOwnerUid = data.uid;
+  if (!alreadyLiked && postOwnerUid && postOwnerUid !== params.uid) {
+    const liker = await getLatestCommentUserSnapshot(params.uid);
+    const name = liker.displayName ?? "Someone";
+    await sendIndiePush({
+      toUid: postOwnerUid,
+      title: "New like ❤️",
+      message: `${name} liked your post.`,
+      pushData: { type: "map_like", postId: params.postId },
+    });
+  }
 }
 
 /** Toggle expert validate */

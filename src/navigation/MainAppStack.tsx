@@ -18,6 +18,9 @@ import HealthAssessmentScanningScreen from "../components/health-assessment-comp
 import type { AuthStackParamList } from "../types/navigation";
 import HealthAssessmentCameraScreen from "../screens/home/HealthAssessmentCameraScreen";
 
+//  ADD THIS
+import { ensureIndieRegistered } from "../notifications/nativeNotify";
+
 const Stack = createStackNavigator<AuthStackParamList>();
 
 export default function MainAppStack() {
@@ -25,9 +28,25 @@ export default function MainAppStack() {
   const [userData, setUserData] = useState<any>(null);
 
   useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, (user) => {
+    const unsubscribe = onAuthStateChanged(auth, async (user) => {
       setUserData(user);
       setIsLoading(false);
+
+      //  REGISTER INDIE ID HERE (after login)
+      if (user?.uid) {
+        try {
+          await ensureIndieRegistered({
+            uid: user.uid,
+            appId: 33429,
+            appToken: "s7bde6bMTMDmIHrpD4dk7b",
+          });
+        } catch (e: any) {
+          console.log(
+            "[NativeNotify] ensureIndieRegistered failed:",
+            e?.message ?? e,
+          );
+        }
+      }
     });
 
     return unsubscribe;
@@ -44,7 +63,6 @@ export default function MainAppStack() {
             component={SecuredMainBottomTabs}
           />
 
-          {/* ✅ Health flow (full screen, above tabs) */}
           <Stack.Screen
             name="HealthCameraScreen"
             component={HealthAssessmentCameraScreen}
@@ -58,7 +76,6 @@ export default function MainAppStack() {
             component={HealthAssessmentResultScreen}
           />
 
-          {/* other screens */}
           <Stack.Screen name="ResultScreen" component={ResultScreen} />
           <Stack.Screen name="ProfileScreen" component={ProfileScreen} />
           <Stack.Screen name="FlorinScreen" component={FlorinScreen} />

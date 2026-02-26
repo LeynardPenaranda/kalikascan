@@ -1,4 +1,3 @@
-// components/ui/CommentsModal.tsx
 import React, { FC, useEffect, useMemo, useRef, useState } from "react";
 import {
   Modal,
@@ -208,7 +207,7 @@ const CommentsModal: FC<Props> = ({
     };
   }, [visible, postId]);
 
-  // ✅ AUTO-CLOSE replies UI when repliesCount becomes 0
+  // AUTO-CLOSE replies UI when repliesCount becomes 0
   useEffect(() => {
     if (!visible) return;
 
@@ -221,7 +220,6 @@ const CommentsModal: FC<Props> = ({
       const c = byId.get(commentId);
       const count = c?.repliesCount ?? 0;
 
-      // if repliesCount becomes 0 -> close + unsubscribe
       if (count <= 0) {
         setExpandedReplies((p) => ({ ...p, [commentId]: false }));
         setRepliesByComment((p) => {
@@ -292,9 +290,23 @@ const CommentsModal: FC<Props> = ({
     const isOpen = !!expandedReplies[commentId];
     const next = !isOpen;
 
-    setExpandedReplies((p) => ({ ...p, [commentId]: next }));
-    if (!next) return;
+    // close -> unsubscribe + cleanup rows immediately
+    if (!next) {
+      setExpandedReplies((p) => ({ ...p, [commentId]: false }));
+      setRepliesByComment((p) => {
+        const out = { ...p };
+        delete out[commentId];
+        return out;
+      });
 
+      const u = replyUnsubs.current[commentId];
+      if (u) u();
+      delete replyUnsubs.current[commentId];
+      return;
+    }
+
+    // open
+    setExpandedReplies((p) => ({ ...p, [commentId]: true }));
     if (replyUnsubs.current[commentId]) return;
 
     const q = query(
@@ -603,7 +615,6 @@ const CommentsModal: FC<Props> = ({
 
                             {repliesOpen && (
                               <View style={styles.repliesWrap}>
-                                {/* ✅ FIX: show correct message depending on repliesCount */}
                                 {repliesCount > 0 && replies.length === 0 ? (
                                   <Text style={styles.repliesEmpty}>
                                     Loading replies…
@@ -615,6 +626,8 @@ const CommentsModal: FC<Props> = ({
                                 ) : (
                                   replies.map((r) => {
                                     const rName = r.user?.displayName ?? "User";
+                                    const rRole = (r.user?.role ??
+                                      "regular") as "regular" | "expert";
                                     const rPhoto = r.user?.photoURL;
                                     const rWhen = timeAgo(r.createdAt);
                                     const canDeleteReply =
@@ -622,25 +635,34 @@ const CommentsModal: FC<Props> = ({
 
                                     return (
                                       <View key={r.id} style={styles.replyRow}>
-                                        {rPhoto ? (
-                                          <Image
-                                            source={{ uri: rPhoto }}
-                                            style={styles.replyAvatar}
-                                          />
-                                        ) : (
-                                          <View
-                                            style={[
-                                              styles.replyAvatar,
-                                              styles.avatarFallback,
-                                            ]}
-                                          >
-                                            <Ionicons
-                                              name="person"
-                                              size={14}
-                                              color="#666"
+                                        {/* avatar + badge (expert/regular) */}
+                                        <View style={styles.replyLeftCol}>
+                                          {rPhoto ? (
+                                            <Image
+                                              source={{ uri: rPhoto }}
+                                              style={styles.replyAvatar}
                                             />
-                                          </View>
-                                        )}
+                                          ) : (
+                                            <View
+                                              style={[
+                                                styles.replyAvatar,
+                                                styles.avatarFallback,
+                                              ]}
+                                            >
+                                              <Ionicons
+                                                name="person"
+                                                size={14}
+                                                color="#666"
+                                              />
+                                            </View>
+                                          )}
+
+                                          <UserBadge
+                                            role={rRole}
+                                            size="xs"
+                                            style={styles.replyBadge}
+                                          />
+                                        </View>
 
                                         <View style={{ flex: 1 }}>
                                           <View style={styles.replyTopRow}>
@@ -830,8 +852,7 @@ const CommentsModal: FC<Props> = ({
 
 export default CommentsModal;
 
-// ✅ styles are the same as your previous file (keep them)
-// (no need to change styles for this fix)
+// styles (same as before; only added 2 tiny styles for reply badge positioning)
 const styles = StyleSheet.create({
   overlay: {
     flex: 1,
@@ -913,6 +934,11 @@ const styles = StyleSheet.create({
   },
   repliesEmpty: { color: "#777", fontSize: 12, paddingVertical: 4 },
   replyRow: { flexDirection: "row", gap: 10, alignItems: "flex-start" },
+
+  // NEW: keeps badge attached to the reply avatar
+  replyLeftCol: { width: s(34), alignItems: "center" },
+  replyBadge: { position: "absolute", top: s(-8), left: s(20) },
+
   replyAvatar: {
     width: s(26),
     height: s(26),
