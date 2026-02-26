@@ -1,5 +1,11 @@
-import React, { FC, useEffect, useRef } from "react";
-import { StyleSheet, View, Text, ActivityIndicator } from "react-native";
+import React, { FC, useEffect, useMemo, useRef } from "react";
+import {
+  StyleSheet,
+  View,
+  Text,
+  ActivityIndicator,
+  TouchableOpacity,
+} from "react-native";
 import AutoImageScroller from "./AutoImageScroller";
 import { vs } from "react-native-size-matters";
 import { useDispatch, useSelector } from "react-redux";
@@ -10,7 +16,7 @@ import {
 } from "../../store/reducers/scanImagesSlice";
 import type { RootState, AppDispatch } from "../../store/store";
 import { useNavigation } from "@react-navigation/native";
-import { AppColors } from "../../styles/colors";
+import { Ionicons } from "@expo/vector-icons";
 
 type Location = { latitude: number; longitude: number };
 
@@ -58,7 +64,7 @@ const ScanningScreen: FC<Props> = ({
       if (!uid) return;
       if (!imagesUri?.length) return;
 
-      //  Guard location to avoid undefined lat/lng getting saved to Firestore
+      // Guard location to avoid undefined lat/lng getting saved to Firestore
       if (!isValidLocation(userLocation)) return;
 
       startedRef.current = true;
@@ -85,7 +91,6 @@ const ScanningScreen: FC<Props> = ({
     };
 
     start();
-    //  include everything you use
   }, [uid, imagesUri, userLocation, dispatch, myRunId]);
 
   useEffect(() => {
@@ -97,6 +102,19 @@ const ScanningScreen: FC<Props> = ({
       });
     }
   }, [status, lastScan?.runId, myRunId, navigation]);
+
+  const goHomeAndReset = () => {
+    navigation.reset({
+      index: 0,
+      routes: [{ name: "SecuredMainBottomTabs" }],
+    });
+  };
+
+  const errorMessage = useMemo(() => {
+    if (status !== "failed") return null;
+    const msg = typeof error === "string" ? error.trim() : "";
+    return msg.length ? msg : "Something went wrong. Please try again.";
+  }, [status, error]);
 
   // nicer message while waiting for location/images
   const waitingForLocation = !isValidLocation(userLocation);
@@ -121,7 +139,19 @@ const ScanningScreen: FC<Props> = ({
             <Text style={styles.subtitle}>We're scanning your plants 🌿</Text>
           </>
         ) : status === "failed" ? (
-          <Text style={styles.subtitle}>❌ {error}</Text>
+          <>
+            <Text style={styles.subtitle}>❌ {errorMessage}</Text>
+
+            {/*  Only show this button when there's an error */}
+            <TouchableOpacity
+              style={styles.homeBtn}
+              onPress={goHomeAndReset}
+              activeOpacity={0.85}
+            >
+              <Ionicons name="home-outline" size={18} color="white" />
+              <Text style={styles.homeBtnText}>Go back to Home</Text>
+            </TouchableOpacity>
+          </>
         ) : (
           <Text style={styles.subtitle}>Preparing scan...</Text>
         )}
@@ -159,6 +189,24 @@ const styles = StyleSheet.create({
     lineHeight: 22,
     fontFamily: "Poppins-Medium",
   },
+
+  homeBtn: {
+    marginTop: vs(14),
+    backgroundColor: "#111",
+    paddingVertical: vs(10),
+    paddingHorizontal: 16,
+    borderRadius: 999,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    elevation: 3,
+  },
+  homeBtnText: {
+    color: "white",
+    fontFamily: "Poppins-Bold",
+    fontSize: 14,
+  },
+
   footer: {
     height: vs(60),
     justifyContent: "center",

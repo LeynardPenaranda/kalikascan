@@ -2,9 +2,8 @@ import { FC } from "react";
 import { StyleSheet, View, Text, Image } from "react-native";
 import { AppColors } from "../../styles/colors";
 import AppheaderText from "../../components/ui/AppheaderText";
-import { s } from "react-native-size-matters";
+import { s, vs } from "react-native-size-matters";
 import AppText from "../../components/ui/AppText";
-import KalikasanLogo from "../../assets/images/KalikaScanLogo";
 import AppButton from "../../components/ui/AppButton";
 import { NavigationProp, useNavigation } from "@react-navigation/native";
 import { AuthStackParamList } from "../../types/navigation";
@@ -26,10 +25,20 @@ const IntroScreen: FC<Props> = (props) => {
         </AppText>
       </View>
       <View style={styles.logoContainer}>
-        <KalikasanLogo />
+        <Image
+          source={require("../../assets/images/kalikascan-logo.png")}
+          resizeMode="contain"
+          style={{ width: s(130), height: vs(130) }}
+        />
       </View>
       <View>
-        <AppText style={{ alignSelf: "center", fontFamily: "Poppins-Bold" }}>
+        <AppText
+          style={{
+            alignSelf: "center",
+            fontFamily: "Poppins-Bold",
+            marginBottom: s(10),
+          }}
+        >
           In Partnership With
         </AppText>
         <PartnershipLogoRow />

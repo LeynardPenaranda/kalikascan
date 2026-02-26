@@ -1,8 +1,8 @@
 // src/components/PermissionFallback.tsx
 import React, { FC } from "react";
-import { View, Text, TouchableOpacity } from "react-native";
+import { View, Text, TouchableOpacity, Image } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
-import KalikasanLogo from "../assets/images/KalikaScanLogo";
+import { s, vs } from "react-native-size-matters";
 
 type PermissionFallbackProps = {
   title: string;
@@ -32,7 +32,11 @@ const PermissionFallback: FC<PermissionFallbackProps> = ({
       }}
     >
       <View style={{ marginBottom: 30 }}>
-        <KalikasanLogo />
+        <Image
+          source={require("../assets/images/kalikascan-logo.png")}
+          style={{ width: s(130), height: vs(130) }}
+          resizeMode="contain"
+        />
       </View>
 
       <View

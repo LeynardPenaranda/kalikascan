@@ -63,6 +63,26 @@ function getConfidence(p?: number | null) {
   };
 }
 
+/** Alert palette for the big title area */
+function getHealthPalette(isHealthy: boolean | null) {
+  if (isHealthy === true) {
+    return {
+      accent: "#2E7D32",
+      softBg: "#E8F5E9",
+      border: "#C8E6C9",
+      icon: "leaf-outline" as const,
+    };
+  }
+
+  // unhealthy / unknown -> alert red (still friendly)
+  return {
+    accent: "#C62828",
+    softBg: "#FFEBEE",
+    border: "#FFCDD2",
+    icon: "warning-outline" as const,
+  };
+}
+
 const TreatmentBlock: FC<{ title: string; items?: string[] }> = ({
   title,
   items,
@@ -168,6 +188,8 @@ const HealthAssessmentResultScreen: FC = () => {
   const images = useMemo(() => summary?.imageUrls ?? [], [summary]);
   const isHealthy = summary?.isHealthyBinary ?? null;
 
+  const healthPalette = useMemo(() => getHealthPalette(isHealthy), [isHealthy]);
+
   const confidenceProb = useMemo(() => {
     if (!summary) return null;
 
@@ -191,6 +213,11 @@ const HealthAssessmentResultScreen: FC = () => {
       index: 0,
       routes: [{ name: "SecuredMainBottomTabs" }],
     });
+  };
+
+  // ✅ FIX: Scan Again should not use goBack (can fail). Go straight to camera.
+  const onScanAgain = () => {
+    navigation.navigate("HealthCameraScreen" as any);
   };
 
   if (!summary) {
@@ -228,18 +255,42 @@ const HealthAssessmentResultScreen: FC = () => {
           <ResultImageCarousel images={images} />
         </View>
 
+        {/* ✅ Redesigned alert/healthy header */}
         <View style={styles.titleRow}>
-          <AppheaderText style={styles.title}>
-            {isHealthy === true
-              ? "Plant looks healthy 🌿"
-              : "Plant may be unhealthy 🩺"}
-          </AppheaderText>
+          <View
+            style={[
+              styles.statusCard,
+              {
+                backgroundColor: healthPalette.softBg,
+                borderColor: healthPalette.border,
+              },
+            ]}
+          >
+            <View
+              style={[
+                styles.statusIconWrap,
+                { backgroundColor: healthPalette.accent },
+              ]}
+            >
+              <Ionicons name={healthPalette.icon} size={20} color="white" />
+            </View>
 
-          <AppText style={styles.subTitle}>
-            {isHealthy === true
-              ? "No major disease signals detected."
-              : "Here are the most likely issues based on your photo(s)."}
-          </AppText>
+            <View style={{ flex: 1 }}>
+              <AppheaderText
+                style={[styles.title, { color: healthPalette.accent }]}
+              >
+                {isHealthy === true
+                  ? "Plant looks healthy"
+                  : "Plant may be unhealthy"}
+              </AppheaderText>
+
+              <AppText style={styles.subTitle}>
+                {isHealthy === true
+                  ? "No major disease signals detected."
+                  : "This looks like an issue—check the results below."}
+              </AppText>
+            </View>
+          </View>
 
           {/* Confidence badge */}
           {confidence && (
@@ -326,10 +377,8 @@ const HealthAssessmentResultScreen: FC = () => {
           <Ionicons name="close" size={20} color="white" />
         </TouchableOpacity>
 
-        <TouchableOpacity
-          style={styles.primaryBtn}
-          onPress={() => navigation.goBack()}
-        >
+        {/* ✅ Scan Again stays GREEN like before + fixed navigation */}
+        <TouchableOpacity style={styles.primaryBtn} onPress={onScanAgain}>
           <Ionicons name="camera-outline" size={18} color="white" />
           <Text style={styles.primaryBtnText}>Scan Again</Text>
         </TouchableOpacity>
@@ -369,8 +418,33 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: s(8),
   },
-  title: { textAlign: "center", fontSize: s(22), flexShrink: 1 },
-  subTitle: { textAlign: "center", color: "#444", fontSize: s(12) },
+
+  statusCard: {
+    width: "100%",
+    borderRadius: 16,
+    borderWidth: 1,
+    paddingVertical: vs(12),
+    paddingHorizontal: s(12),
+    flexDirection: "row",
+    alignItems: "center",
+    gap: s(12),
+  },
+  statusIconWrap: {
+    width: s(38),
+    height: s(38),
+    borderRadius: 12,
+    alignItems: "center",
+    justifyContent: "center",
+    elevation: 3,
+  },
+
+  title: { textAlign: "left", fontSize: s(20), flexShrink: 1 },
+  subTitle: {
+    textAlign: "left",
+    color: "#444",
+    fontSize: s(12),
+    marginTop: vs(2),
+  },
 
   confidenceBadge: {
     marginTop: s(6),

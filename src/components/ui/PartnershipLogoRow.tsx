@@ -33,7 +33,7 @@ const PartnershipLogoRow: FC<Props> = (props) => {
 const styles = StyleSheet.create({
   allLogoContainer: {
     flexDirection: "row",
-    gap: s(5),
+    gap: s(25),
     width: "100%",
     alignItems: "center",
     justifyContent: "center",

@@ -38,7 +38,7 @@ import {
 import { formatDate } from "../../utils/formatDate";
 import { AppColors } from "../../styles/colors";
 import * as ImagePicker from "expo-image-picker";
-
+import * as Linking from "expo-linking";
 import {
   getUserProfilePhotoMeta,
   addUploadedProfilePhoto,
@@ -65,6 +65,7 @@ import {
 import ApplyExpertModal, {
   ExpertApplicationForm,
 } from "../../components/ApplyExpertModal";
+import PartnershipLogoRow from "../../components/ui/PartnershipLogoRow";
 
 const DEFAULT_AVATAR =
   "https://res.cloudinary.com/dn2iechhl/image/upload/v1770614019/dnvu5qi7voondxp2zpmg.png";
@@ -106,7 +107,7 @@ const ProfileScreen: FC = () => {
   const [expertApplying, setExpertApplying] = useState(false);
   const [expertModalOpen, setExpertModalOpen] = useState(false);
 
-  // ✅ NEW: expert application status from Firestore
+  //  NEW: expert application status from Firestore
   const [expertApplyStatus, setExpertApplyStatus] =
     useState<ExpertApplyUiStatus>("none");
   const [loadingExpertStatus, setLoadingExpertStatus] = useState(false);
@@ -119,7 +120,7 @@ const ProfileScreen: FC = () => {
     return localImageUrl ?? imageUrl ?? null;
   }, [localImageUrl, imageUrl]);
 
-  // ✅ Load latest expert application status (from per-user mirror)
+  //  Load latest expert application status (from per-user mirror)
   const refreshExpertApplyStatus = useCallback(async () => {
     if (!uid) return;
 
@@ -382,7 +383,7 @@ const ProfileScreen: FC = () => {
     closeNameModal,
   ]);
 
-  // ✅ Button UI based on status
+  //  Button UI based on status
   const applyBtnUi = useMemo(() => {
     if (isExpert || expertApplyStatus === "approved") {
       return {
@@ -497,7 +498,7 @@ const ProfileScreen: FC = () => {
           note: (form.note ?? "").trim() || null,
         });
 
-        // ✅ instantly reflect UI state
+        //  instantly reflect UI state
         setExpertApplyStatus("pending");
         setExpertModalOpen(false);
 
@@ -541,6 +542,12 @@ const ProfileScreen: FC = () => {
         ],
       });
     }
+  };
+
+  const handleEmail = () => {
+    Linking.openURL(
+      "mailto:esrdcssu@gmail.com?subject=KalikaScan Support&body=Hello ESRDC Team,",
+    );
   };
 
   return (
@@ -736,7 +743,7 @@ const ProfileScreen: FC = () => {
             </View>
           </TouchableOpacity>
 
-          <TouchableOpacity>
+          <TouchableOpacity onPress={handleEmail}>
             <View style={[styles.supportRow, { borderBottomWidth: 0 }]}>
               <View
                 style={{ flexDirection: "row", alignItems: "center", gap: 8 }}
@@ -749,6 +756,10 @@ const ProfileScreen: FC = () => {
           </TouchableOpacity>
         </View>
 
+        <AppText style={{ fontSize: s(15), fontFamily: "Poppins-Bold" }}>
+          In Partnership With
+        </AppText>
+        <PartnershipLogoRow />
         <TouchableOpacity onPress={handleLogout} style={styles.logoutBtn}>
           <AppheaderText style={{ color: "white" }}>Logout</AppheaderText>
         </TouchableOpacity>
@@ -997,7 +1008,7 @@ const styles = StyleSheet.create({
     gap: s(8),
   },
 
-  // ✅ Apply button variants
+  //  Apply button variants
   applyBtn: {
     height: vs(40),
     paddingHorizontal: s(12),

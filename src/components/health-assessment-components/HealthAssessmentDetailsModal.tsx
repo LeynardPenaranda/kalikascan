@@ -34,12 +34,14 @@ type Props = {
   scanId?: string | null;
 };
 
+/** normalize 0..1 or 0..100 to 0..1 */
 function normalizeProbability(raw: any): number | null {
   if (typeof raw !== "number" || !Number.isFinite(raw)) return null;
   const normalized = raw > 1 ? raw / 100 : raw;
   return Math.max(0, Math.min(1, normalized));
 }
 
+/** SAME thresholds + colors as your app */
 function getConfidence(p?: number | null) {
   if (typeof p !== "number") return null;
 
@@ -76,6 +78,26 @@ function getConfidence(p?: number | null) {
   };
 }
 
+/** Alert palette for the big title area (copied from ResultScreen) */
+function getHealthPalette(isHealthy: boolean | null) {
+  if (isHealthy === true) {
+    return {
+      accent: "#2E7D32",
+      softBg: "#E8F5E9",
+      border: "#C8E6C9",
+      icon: "leaf-outline" as const,
+    };
+  }
+
+  // unhealthy / unknown -> alert red (still friendly)
+  return {
+    accent: "#C62828",
+    softBg: "#FFEBEE",
+    border: "#FFCDD2",
+    icon: "warning-outline" as const,
+  };
+}
+
 const TreatmentBlock: FC<{ title: string; items?: string[] }> = ({
   title,
   items,
@@ -102,6 +124,7 @@ const DiseaseCard: FC<{ d: PlantIdDiseaseSuggestion; index: number }> = ({
   const prob = normalizeProbability(d.probability) ?? 0;
   const conf = getConfidence(prob);
 
+  // pill must be red if LOW
   const pillBg = conf?.label === "Low" ? "#FFEBEE" : (conf?.bg ?? "#f3f4f6");
   const pillBorder =
     conf?.label === "Low" ? "#FFCDD2" : (conf?.border ?? "#e5e7eb");
@@ -205,8 +228,9 @@ const HealthAssessmentDetailsModal: FC<Props> = ({
   }, [visible, doc, uid, scanId]);
 
   const images = useMemo(() => data?.imageUrls ?? [], [data]);
-
   const isHealthy = data?.isHealthyBinary ?? null;
+
+  const healthPalette = useMemo(() => getHealthPalette(isHealthy), [isHealthy]);
 
   const confidenceProb = useMemo(() => {
     if (!data) return null;
@@ -268,20 +292,48 @@ const HealthAssessmentDetailsModal: FC<Props> = ({
                 <ResultImageCarousel images={images} />
               </View>
 
+              {/* ✅ HEADER redesigned to match HealthAssessmentResultScreen */}
               <View style={styles.titleRow}>
-                <AppheaderText style={styles.title}>
-                  {isHealthy === true
-                    ? "Plant looks healthy 🌿"
-                    : "Plant may be unhealthy 🩺"}
-                </AppheaderText>
+                <View
+                  style={[
+                    styles.statusCard,
+                    {
+                      backgroundColor: healthPalette.softBg,
+                      borderColor: healthPalette.border,
+                    },
+                  ]}
+                >
+                  <View
+                    style={[
+                      styles.statusIconWrap,
+                      { backgroundColor: healthPalette.accent },
+                    ]}
+                  >
+                    <Ionicons
+                      name={healthPalette.icon}
+                      size={20}
+                      color="white"
+                    />
+                  </View>
 
-                <AppText style={styles.subTitle}>
-                  {isHealthy === true
-                    ? "No major disease signals detected."
-                    : "Here are the most likely issues based on your photo(s)."}
-                </AppText>
+                  <View style={{ flex: 1 }}>
+                    <AppheaderText
+                      style={[styles.title, { color: healthPalette.accent }]}
+                    >
+                      {isHealthy === true
+                        ? "Plant looks healthy"
+                        : "Plant may be unhealthy"}
+                    </AppheaderText>
 
-                {/* Confidence badge */}
+                    <AppText style={styles.subTitle}>
+                      {isHealthy === true
+                        ? "No major disease signals detected."
+                        : "This looks like an issue—check the results below."}
+                    </AppText>
+                  </View>
+                </View>
+
+                {/* Confidence badge (same as result screen) */}
                 {confidence && (
                   <View
                     style={[
@@ -431,6 +483,7 @@ const styles = StyleSheet.create({
     color: "#666",
   },
 
+  // ✅ same layout as ResultScreen
   titleRow: {
     marginTop: s(12),
     paddingHorizontal: s(10),
@@ -439,8 +492,33 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: s(8),
   },
-  title: { textAlign: "center", fontSize: s(20), flexShrink: 1 },
-  subTitle: { textAlign: "center", color: "#444", fontSize: s(12) },
+
+  statusCard: {
+    width: "100%",
+    borderRadius: 16,
+    borderWidth: 1,
+    paddingVertical: vs(12),
+    paddingHorizontal: s(12),
+    flexDirection: "row",
+    alignItems: "center",
+    gap: s(12),
+  },
+  statusIconWrap: {
+    width: s(38),
+    height: s(38),
+    borderRadius: 12,
+    alignItems: "center",
+    justifyContent: "center",
+    elevation: 3,
+  },
+
+  title: { textAlign: "left", fontSize: s(20), flexShrink: 1 },
+  subTitle: {
+    textAlign: "left",
+    color: "#444",
+    fontSize: s(12),
+    marginTop: vs(2),
+  },
 
   confidenceBadge: {
     marginTop: s(6),

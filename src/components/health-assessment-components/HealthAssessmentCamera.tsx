@@ -269,8 +269,15 @@ export default function HealthAssessmentCamera({
             paddingHorizontal: s(50),
           }}
         >
-          <AppheaderText style={{ color: "white", textAlign: "center" }}>
-            Take clear shots of affected areas 🌿🩺
+          <AppheaderText
+            style={{
+              color: "white",
+              textAlign: "center",
+              textDecorationLine: "underline",
+            }}
+          >
+            Focus the camera clearly on the affected areas to improve assessment
+            accuracy.
           </AppheaderText>
         </View>
       )}

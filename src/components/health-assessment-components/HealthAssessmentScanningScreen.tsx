@@ -1,9 +1,16 @@
-import React, { FC, useEffect, useRef } from "react";
-import { ActivityIndicator, StyleSheet, Text, View } from "react-native";
+import React, { FC, useEffect, useMemo, useRef } from "react";
+import {
+  ActivityIndicator,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
+} from "react-native";
 import { useDispatch, useSelector } from "react-redux";
 import { useNavigation, useRoute } from "@react-navigation/native";
 import type { RouteProp } from "@react-navigation/native";
 import { vs } from "react-native-size-matters";
+import { Ionicons } from "@expo/vector-icons";
 
 import AutoImageScroller from "../camera/AutoImageScroller";
 import { AppColors } from "../../styles/colors";
@@ -63,6 +70,19 @@ const HealthAssessmentScanningScreen: FC = () => {
     }
   }, [status, lastHealthScan?.runId, myRunId, navigation]);
 
+  const goHomeAndReset = () => {
+    navigation.reset({
+      index: 0,
+      routes: [{ name: "SecuredMainBottomTabs" }],
+    });
+  };
+
+  const errorMessage = useMemo(() => {
+    if (status !== "failed") return null;
+    const msg = typeof error === "string" ? error.trim() : "";
+    return msg.length ? msg : "Something went wrong. Please try again.";
+  }, [status, error]);
+
   return (
     <View style={styles.container}>
       <View style={styles.scrollerContainer}>
@@ -78,10 +98,22 @@ const HealthAssessmentScanningScreen: FC = () => {
             <Text style={styles.subtitle}>Analyzing your photos 🩺🌿</Text>
           </>
         ) : status === "failed" ? (
-          <Text style={styles.subtitle}>❌ {error}</Text>
+          <>
+            <Text style={styles.errorText}>❌ {errorMessage}</Text>
+
+            {/*  Only show this button when there's an error */}
+            <TouchableOpacity
+              style={styles.homeBtn}
+              onPress={goHomeAndReset}
+              activeOpacity={0.85}
+            >
+              <Ionicons name="home-outline" size={18} color="white" />
+              <Text style={styles.homeBtnText}>Go back to Home</Text>
+            </TouchableOpacity>
+          </>
         ) : (
           <>
-            {/*  loader for preparing */}
+            {/* loader for preparing */}
             <ActivityIndicator size="small" color={AppColors.button} />
             <Text style={[styles.subtitle, { marginTop: vs(8) }]}>
               Preparing assessment...
@@ -120,6 +152,34 @@ const styles = StyleSheet.create({
     lineHeight: 22,
     fontFamily: "Poppins-Medium",
   },
+
+  errorText: {
+    fontSize: 16,
+    color: "#111",
+    textAlign: "center",
+    lineHeight: 22,
+    fontFamily: "Poppins-Medium",
+    marginTop: vs(6),
+  },
+
+  // ✅ Button shown only on error
+  homeBtn: {
+    marginTop: vs(14),
+    backgroundColor: "#111",
+    paddingVertical: vs(10),
+    paddingHorizontal: 16,
+    borderRadius: 999,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    elevation: 3,
+  },
+  homeBtnText: {
+    color: "white",
+    fontFamily: "Poppins-Bold",
+    fontSize: 14,
+  },
+
   footer: {
     height: vs(60),
     justifyContent: "center",

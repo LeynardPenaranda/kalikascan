@@ -22,7 +22,13 @@ import {
 } from "react-native";
 import { s, vs } from "react-native-size-matters";
 import { AppColors } from "../../styles/colors";
-import { AntDesign, FontAwesome, Ionicons } from "@expo/vector-icons";
+import {
+  AntDesign,
+  FontAwesome,
+  FontAwesome5,
+  Ionicons,
+  MaterialIcons,
+} from "@expo/vector-icons";
 import { useSelector } from "react-redux";
 import { RootState } from "../../store/store";
 import AppheaderText from "../../components/ui/AppheaderText";
@@ -518,25 +524,83 @@ const HomeScreen: FC = () => {
           />
         }
       >
-        <View
-          style={{ width: "100%", height: vs(40), paddingHorizontal: s(20) }}
-        >
+        <View style={{ width: "100%", paddingHorizontal: s(20) }}>
           <TouchableOpacity
+            activeOpacity={0.85}
             onPress={() => navigation.navigate("HealthCameraScreen" as any)}
             style={{
               backgroundColor: AppColors.button,
               width: "100%",
-              height: "100%",
-              alignItems: "center",
-              justifyContent: "center",
+              borderRadius: s(14),
+              paddingVertical: vs(14),
+              paddingHorizontal: s(16),
+
               flexDirection: "row",
-              borderRadius: s(10),
-              elevation: s(10),
-              gap: s(10),
+              alignItems: "center",
+              justifyContent: "space-between",
+
+              elevation: s(8),
+              shadowColor: "#000",
+              shadowOpacity: 0.15,
+              shadowRadius: 10,
+              shadowOffset: { width: 0, height: 6 },
             }}
           >
-            <Text style={{ color: "white" }}>Plant Health Assessment</Text>
-            <AntDesign name="scan" size={20} color="white" />
+            {/* Left: Text */}
+            <View style={{ flex: 1, paddingRight: s(12) }}>
+              <Text
+                style={{
+                  color: "white",
+                  fontSize: s(14),
+                  fontWeight: "700",
+                }}
+                numberOfLines={1}
+              >
+                Scan Plant Health
+              </Text>
+
+              <Text
+                style={{
+                  color: "rgba(255,255,255,0.85)",
+                  fontSize: s(11),
+                  marginTop: vs(2),
+                }}
+                numberOfLines={1}
+              >
+                Detect possible disease from a photo
+              </Text>
+            </View>
+
+            {/* Right: Icons */}
+            <View
+              style={{ flexDirection: "row", alignItems: "center", gap: s(10) }}
+            >
+              <View
+                style={{
+                  width: s(34),
+                  height: s(34),
+                  borderRadius: s(10),
+                  backgroundColor: "rgba(255,255,255,0.18)",
+                  alignItems: "center",
+                  justifyContent: "center",
+                }}
+              >
+                <AntDesign name="scan" size={18} color="white" />
+              </View>
+
+              <View
+                style={{
+                  width: s(34),
+                  height: s(34),
+                  borderRadius: s(10),
+                  backgroundColor: "rgba(255,255,255,0.18)",
+                  alignItems: "center",
+                  justifyContent: "center",
+                }}
+              >
+                <FontAwesome5 name="disease" size={16} color="white" />
+              </View>
+            </View>
           </TouchableOpacity>
         </View>
 

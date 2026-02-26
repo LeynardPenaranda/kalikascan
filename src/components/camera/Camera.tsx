@@ -298,8 +298,16 @@ export default function Camera({ setIsCameraOpen }: CameraProps) {
               paddingHorizontal: s(50),
             }}
           >
-            <AppheaderText style={{ color: "white", textAlign: "center" }}>
-              Take multiple shots for better results 🌿
+            <AppheaderText
+              style={{
+                color: "white",
+                textAlign: "center",
+                fontSize: s(15),
+                textDecorationLine: "underline",
+              }}
+            >
+              Please take at least three clear photos to ensure accurate plant
+              identification.
             </AppheaderText>
           </View>
         )}

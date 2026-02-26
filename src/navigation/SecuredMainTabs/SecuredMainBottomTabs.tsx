@@ -8,7 +8,6 @@ import CustomTabBar from "../../components/CustomTabBar";
 import FloatingCameraButton from "../../components/FloatingCameraButton";
 
 import MyGardenScreen from "../../screens/garden/MyGardenScreen";
-import TempAnimationScreen from "../../screens/TempAnimationScreen";
 
 const Tab = createBottomTabNavigator();
 
@@ -24,12 +23,6 @@ export default function SecuredMainBottomTabs() {
           component={HomeScreen}
           options={{ title: "Home" }}
         />
-        {/* <Tab.Screen
-          name="TempAnimationScreen"
-          component={TempAnimationScreen}
-          options={{ title: "Home" }}
-        /> */}
-
         <Tab.Screen
           name="MapScreen"
           component={MapScreen}
