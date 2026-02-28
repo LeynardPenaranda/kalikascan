@@ -19,17 +19,38 @@ import {
   resetHealthAssessmentState,
   runHealthAssessment,
 } from "../../store/reducers/healthAssessmentSlice";
-
 import type { AuthStackParamList } from "../../types/navigation";
+import { LatLng } from "../../types/healthAssessments";
 
 type HealthScanRoute = RouteProp<AuthStackParamList, "HealthScanningScreen">;
+
+const isValidLocation = (loc: any): loc is LatLng => {
+  return (
+    !!loc &&
+    typeof loc.latitude === "number" &&
+    Number.isFinite(loc.latitude) &&
+    typeof loc.longitude === "number" &&
+    Number.isFinite(loc.longitude)
+  );
+};
 
 const HealthAssessmentScanningScreen: FC = () => {
   const dispatch = useDispatch<AppDispatch>();
   const navigation = useNavigation<any>();
   const route = useRoute<HealthScanRoute>();
 
-  const { imagesUri, imagesBase64, userLocation } = route.params;
+  // ✅ SAFELY read params (route.params can be undefined)
+  const params = route.params as
+    | {
+        imagesUri: string[];
+        imagesBase64: string[];
+        userLocation: LatLng;
+      }
+    | undefined;
+
+  const imagesUri = params?.imagesUri ?? [];
+  const imagesBase64 = params?.imagesBase64 ?? [];
+  const userLocation = params?.userLocation;
 
   const { uid } = useSelector((s: RootState) => s.userSlice);
   const { status, error, lastHealthScan } = useSelector(
@@ -40,10 +61,28 @@ const HealthAssessmentScanningScreen: FC = () => {
     `${Date.now()}-${Math.random().toString(16).slice(2)}`,
   ).current;
 
+  const startedRef = useRef(false);
+  const navigatedRef = useRef(false);
+
+  const goHomeAndReset = () => {
+    navigation.reset({
+      index: 0,
+      routes: [{ name: "SecuredMainBottomTabs" }],
+    });
+  };
+
   useEffect(() => {
     const start = async () => {
+      if (startedRef.current) return;
+
+      // ✅ if params missing, don't run
+      if (!params) return;
+
       if (!uid) return;
       if (!imagesUri?.length) return;
+      if (!isValidLocation(userLocation)) return;
+
+      startedRef.current = true;
 
       dispatch(resetHealthAssessmentState());
 
@@ -59,23 +98,39 @@ const HealthAssessmentScanningScreen: FC = () => {
     };
 
     start();
-  }, [uid, imagesUri, imagesBase64, userLocation, dispatch, myRunId]);
+  }, [params, uid, imagesUri, imagesBase64, userLocation, dispatch, myRunId]);
 
   useEffect(() => {
+    if (navigatedRef.current) return;
+
     if (status === "succeeded" && lastHealthScan?.runId === myRunId) {
+      // ✅ read from summary + full response safely
+      const isPlantBinary =
+        lastHealthScan.response?.result?.is_plant?.binary ?? null;
+      const isPlantProb01 = lastHealthScan.isPlantProbability;
+
+      const notPlant =
+        isPlantBinary === false ||
+        (typeof isPlantProb01 === "number" && isPlantProb01 < 0.1);
+
+      navigatedRef.current = true;
+
       navigation.reset({
         index: 0,
-        routes: [{ name: "HealthAssessmentResultScreen" }],
+        routes: [
+          notPlant
+            ? {
+                name: "NotAPlantScreen",
+                params: {
+                  imagesUri,
+                  confidence: isPlantProb01,
+                },
+              }
+            : { name: "HealthAssessmentResultScreen" },
+        ],
       });
     }
-  }, [status, lastHealthScan?.runId, myRunId, navigation]);
-
-  const goHomeAndReset = () => {
-    navigation.reset({
-      index: 0,
-      routes: [{ name: "SecuredMainBottomTabs" }],
-    });
-  };
+  }, [status, lastHealthScan, myRunId, navigation, imagesUri]);
 
   const errorMessage = useMemo(() => {
     if (status !== "failed") return null;
@@ -83,16 +138,47 @@ const HealthAssessmentScanningScreen: FC = () => {
     return msg.length ? msg : "Something went wrong. Please try again.";
   }, [status, error]);
 
+  // ✅ if you reached this screen without params, show a friendly fallback instead of crashing
+  if (!params) {
+    return (
+      <View style={styles.container}>
+        <View style={[styles.messageContainer, { marginTop: vs(40) }]}>
+          <Text style={styles.title}>Missing scan data</Text>
+          <Text style={styles.subtitle}>
+            We couldn’t find the photos to analyze. Please try scanning again
+            from the camera screen.
+          </Text>
+
+          <TouchableOpacity
+            style={[styles.homeBtn, { marginTop: vs(18) }]}
+            onPress={goHomeAndReset}
+            activeOpacity={0.85}
+          >
+            <Ionicons name="home-outline" size={18} color="white" />
+            <Text style={styles.homeBtnText}>Go back to Home</Text>
+          </TouchableOpacity>
+        </View>
+      </View>
+    );
+  }
+
+  const waitingForLocation = !isValidLocation(userLocation);
+  const waitingForImages = !imagesUri?.length;
+
   return (
     <View style={styles.container}>
       <View style={styles.scrollerContainer}>
-        <AutoImageScroller images={imagesUri} />
+        <AutoImageScroller images={imagesUri ?? []} />
       </View>
 
       <View style={styles.messageContainer}>
         <Text style={styles.title}>Checking plant health...</Text>
 
-        {status === "loading" ? (
+        {waitingForImages ? (
+          <Text style={styles.subtitle}>Preparing photos...</Text>
+        ) : waitingForLocation ? (
+          <Text style={styles.subtitle}>Getting your location...</Text>
+        ) : status === "loading" ? (
           <>
             <ActivityIndicator size="large" color="white" />
             <Text style={styles.subtitle}>Analyzing your photos 🩺🌿</Text>
@@ -101,7 +187,6 @@ const HealthAssessmentScanningScreen: FC = () => {
           <>
             <Text style={styles.errorText}>❌ {errorMessage}</Text>
 
-            {/*  Only show this button when there's an error */}
             <TouchableOpacity
               style={styles.homeBtn}
               onPress={goHomeAndReset}
@@ -113,7 +198,6 @@ const HealthAssessmentScanningScreen: FC = () => {
           </>
         ) : (
           <>
-            {/* loader for preparing */}
             <ActivityIndicator size="small" color={AppColors.button} />
             <Text style={[styles.subtitle, { marginTop: vs(8) }]}>
               Preparing assessment...
@@ -124,8 +208,8 @@ const HealthAssessmentScanningScreen: FC = () => {
 
       <View style={styles.footer}>
         <Text style={styles.footerText}>
-          Hold tight! We’re analyzing {imagesBase64.length}{" "}
-          {imagesBase64.length === 1 ? "photo" : "photos"} 🌿
+          Hold tight! We’re analyzing {imagesBase64?.length ?? 0}{" "}
+          {(imagesBase64?.length ?? 0) === 1 ? "photo" : "photos"} 🌿
         </Text>
         <Text style={styles.footerSubText}>This may take a few seconds...</Text>
       </View>
@@ -152,7 +236,6 @@ const styles = StyleSheet.create({
     lineHeight: 22,
     fontFamily: "Poppins-Medium",
   },
-
   errorText: {
     fontSize: 16,
     color: "#111",
@@ -161,8 +244,6 @@ const styles = StyleSheet.create({
     fontFamily: "Poppins-Medium",
     marginTop: vs(6),
   },
-
-  // ✅ Button shown only on error
   homeBtn: {
     marginTop: vs(14),
     backgroundColor: "#111",
@@ -179,7 +260,6 @@ const styles = StyleSheet.create({
     fontFamily: "Poppins-Bold",
     fontSize: 14,
   },
-
   footer: {
     height: vs(60),
     justifyContent: "center",

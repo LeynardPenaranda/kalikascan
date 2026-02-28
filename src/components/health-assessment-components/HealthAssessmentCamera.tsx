@@ -240,7 +240,7 @@ export default function HealthAssessmentCamera({
     if (!finalLocation) {
       Alert.alert(
         "Location not ready",
-        "Please wait for GPS or choose a location.",
+        "Please wait for GPS or choose an image from the gallery.",
       );
       return;
     }
