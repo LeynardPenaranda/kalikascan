@@ -1,4 +1,3 @@
-// api/fetch-firebase-docs/plantScans.ts
 import { db } from "../../config/firebase";
 import {
   collection,
@@ -6,11 +5,13 @@ import {
   getDoc,
   getDocs,
   increment,
+  limit,
   orderBy,
   query,
   serverTimestamp,
   writeBatch,
 } from "firebase/firestore";
+
 import type { PlantScanSummary } from "../../utils/plantIdSummary";
 import { deleteFlorinConversation } from "../florinChat";
 import { deletePlantIdIdentification } from "../plantId";
@@ -62,6 +63,25 @@ function stripUndefined<T>(input: T): T {
   return input;
 }
 
+function toDayKeyFromDoc(data: any): string | null {
+  if (typeof data?.createdDay === "string" && data.createdDay.length >= 10) {
+    return data.createdDay.slice(0, 10);
+  }
+
+  const ts = data?.createdAt;
+  if (ts && typeof ts.toDate === "function") {
+    const d = ts.toDate();
+    return d ? d.toISOString().slice(0, 10) : null;
+  }
+
+  if (typeof data?.createdAtLocal === "number") {
+    const d = new Date(data.createdAtLocal);
+    return isNaN(d.getTime()) ? null : d.toISOString().slice(0, 10);
+  }
+
+  return null;
+}
+
 // -----------------------------
 // SAVE
 // -----------------------------
@@ -82,13 +102,12 @@ export async function savePlantScan(params: {
 
   const confidence =
     params.summary?.topSuggestion?.probability ??
-    params.summary?.probability ??
+    (params.summary as any)?.probability ??
     0;
 
   const success = confidence >= 0.5;
   const today = dayKeyNow();
 
-  // ✅ build then sanitize (remove undefined)
   const rawPayload = {
     ...params.summary,
     uid: params.uid,
@@ -101,6 +120,7 @@ export async function savePlantScan(params: {
 
   const payload = stripUndefined(rawPayload);
 
+  // write scan docs (user + global)
   batch.set(userDoc, payload);
   batch.set(globalDoc, payload);
 
@@ -164,44 +184,98 @@ export async function fetchPlantScans(uid: string): Promise<PlantScanDoc[]> {
 }
 
 // -----------------------------
-// DELETE
+// OPTIONAL: Fetch global scans for admin
 // -----------------------------
-export async function deletePlantScan(params: { uid: string; scanId: string }) {
-  if (!params.uid || !params.scanId) throw new Error("Missing uid/scanId");
+export async function fetchGlobalPlantScans(): Promise<PlantScanDoc[]> {
+  const ref = collection(db, "plant_scans");
+  const q = query(ref, orderBy("createdAt", "desc"));
+  const snapshot = await getDocs(q);
 
-  const userDocRef = doc(db, "users", params.uid, "plant_scans", params.scanId);
+  return snapshot.docs.map((d) => ({
+    id: d.id,
+    ...(d.data() as any),
+  })) as PlantScanDoc[];
+}
+
+// -----------------------------
+// INTERNAL: recompute lastPlantScanAt
+// -----------------------------
+async function recomputeLastPlantScanAt() {
+  try {
+    const q = query(
+      collection(db, "plant_scans"),
+      orderBy("createdAt", "desc"),
+      limit(1),
+    );
+    const snap = await getDocs(q);
+    const newest = snap.docs[0]?.data() as any | undefined;
+
+    // If there are no scans left, set lastPlantScanAt to null.
+    // (You can also delete the field instead, but null is simple.)
+    const lastPlantScanAt = newest?.createdAt ?? null;
+
+    const b = writeBatch(db);
+    b.set(doc(db, "analytics", "global"), { lastPlantScanAt }, { merge: true });
+    await b.commit();
+  } catch (e) {
+    console.log("[recomputeLastPlantScanAt] failed:", e);
+  }
+}
+
+// -----------------------------
+// DELETE (works for user + admin deletes)
+// -----------------------------
+export async function deletePlantScan(params: {
+  uid?: string;
+  scanId: string;
+}) {
+  if (!params.scanId) throw new Error("Missing scanId");
+
   const globalDocRef = doc(db, "plant_scans", params.scanId);
 
+  // We may not know uid in admin delete, so discover it from global doc first
+  let uid: string | null = params.uid ?? null;
   let accessToken: string | null = null;
   let createdDay: string | null = null;
   let success: boolean | null = null;
 
+  // 1) Read GLOBAL doc first (best for admin deletes)
   try {
-    const snap = await getDoc(userDocRef);
-    if (snap.exists()) {
-      const data: any = snap.data();
+    const g = await getDoc(globalDocRef);
+    if (g.exists()) {
+      const data: any = g.data();
+      uid = typeof data?.uid === "string" ? data.uid : uid;
+
       accessToken = (data?.accessToken ?? null) as string | null;
-
-      createdDay =
-        typeof data?.createdDay === "string" ? data.createdDay : null;
+      createdDay = toDayKeyFromDoc(data);
       success = typeof data?.success === "boolean" ? data.success : null;
-
-      if (!createdDay) {
-        const ts = data?.createdAt;
-        const d =
-          typeof ts?.toDate === "function"
-            ? ts.toDate()
-            : typeof data?.createdAtLocal === "number"
-              ? new Date(data.createdAtLocal)
-              : null;
-
-        createdDay = d ? d.toISOString().slice(0, 10) : null;
-      }
     }
-  } catch {
-    // ignore
+  } catch (e) {
+    console.log("[deletePlantScan] global getDoc failed:", e);
   }
 
+  // 2) If still missing info, try reading USER doc (fallback)
+  const userDocRef = uid
+    ? doc(db, "users", uid, "plant_scans", params.scanId)
+    : null;
+
+  if (userDocRef && (success === null || createdDay === null || !accessToken)) {
+    try {
+      const u = await getDoc(userDocRef);
+      if (u.exists()) {
+        const data: any = u.data();
+        accessToken = accessToken ?? data?.accessToken ?? null;
+        createdDay = createdDay ?? toDayKeyFromDoc(data);
+        if (success === null && typeof data?.success === "boolean") {
+          success = data.success;
+        }
+      }
+    } catch (e) {
+      console.log("[deletePlantScan] user getDoc failed:", e);
+    }
+  }
+
+  // 3) Clean up external resources (best effort)
   if (accessToken) {
     try {
       await deletePlantIdIdentification(accessToken);
@@ -211,21 +285,26 @@ export async function deletePlantScan(params: { uid: string; scanId: string }) {
     } catch {}
   }
 
+  // 4) Batch delete + counters
   const batch = writeBatch(db);
 
-  batch.delete(userDocRef);
+  // delete docs
+  if (userDocRef) batch.delete(userDocRef);
   batch.delete(globalDocRef);
 
+  // analytics/global (always decrement totalPlantScans)
   batch.set(
     doc(db, "analytics", "global"),
     {
       totalPlantScans: increment(-1),
       totalPlantScanSuccess: increment(success === true ? -1 : 0),
       totalPlantScanFail: increment(success === false ? -1 : 0),
+      // lastPlantScanAt recomputed after commit
     },
     { merge: true },
   );
 
+  // analytics/global/daily/{YYYY-MM-DD}
   if (createdDay) {
     batch.set(
       doc(db, "analytics", "global", "daily", createdDay),
@@ -239,11 +318,14 @@ export async function deletePlantScan(params: { uid: string; scanId: string }) {
     );
   }
 
-  batch.set(
-    doc(db, "users", params.uid),
-    { scanCount: increment(-1), updatedAt: serverTimestamp() },
-    { merge: true },
-  );
+  // per-user scanCount
+  if (uid) {
+    batch.set(
+      doc(db, "users", uid),
+      { scanCount: increment(-1), updatedAt: serverTimestamp() },
+      { merge: true },
+    );
+  }
 
   try {
     await batch.commit();
@@ -251,6 +333,9 @@ export async function deletePlantScan(params: { uid: string; scanId: string }) {
     console.log("[deletePlantScan] batch commit failed:", e?.message ?? e);
     throw e;
   }
+
+  // 5) Keep dashboard synced: recompute lastPlantScanAt
+  await recomputeLastPlantScanAt();
 
   return true;
 }

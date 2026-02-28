@@ -473,7 +473,7 @@ const MyGardenScreen: FC = () => {
       </View>
 
       <AppheaderText style={{ fontSize: s(30), margin: s(10) }}>
-        My KalikaScan
+        My Garden
       </AppheaderText>
 
       {/* Mode switch */}
@@ -649,7 +649,12 @@ const MyGardenScreen: FC = () => {
                   </View>
 
                   <View style={{ padding: 8, overflow: "hidden" }}>
-                    <AppheaderText style={styles.cardTitle}>
+                    <AppheaderText
+                      style={[
+                        styles.cardTitle,
+                        { fontFamily: "Poppins-ExtraBoldItalic" },
+                      ]}
+                    >
                       {scan.topSuggestion?.name || "Unknown Plant"}
                     </AppheaderText>
                   </View>
@@ -979,7 +984,11 @@ const styles = StyleSheet.create({
   imageWrapper: { width: "100%", height: "70%" },
   cardImage: { width: "100%", height: "100%" },
 
-  cardTitle: { fontSize: s(14), textAlign: "center" },
+  cardTitle: {
+    fontSize: s(14),
+    textAlign: "center",
+    fontFamily: "Poppins-ExtraBoldItalic",
+  },
 
   healthMeta: {
     paddingHorizontal: s(8),

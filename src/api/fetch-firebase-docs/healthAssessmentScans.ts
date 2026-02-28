@@ -5,6 +5,7 @@ import {
   getDoc,
   getDocs,
   increment,
+  limit,
   orderBy,
   query,
   serverTimestamp,
@@ -37,7 +38,7 @@ function dayKeyNow() {
 }
 
 /**
- *  Firestore DOES NOT allow `undefined` anywhere in an object.
+ * Firestore DOES NOT allow `undefined` anywhere in an object.
  * This removes undefined recursively (including arrays).
  */
 function stripUndefined<T>(input: T): T {
@@ -63,7 +64,7 @@ function stripUndefined<T>(input: T): T {
 }
 
 /**
- * ✅ Helper: extract confidence + disease name safely (no TS assumptions)
+ * Helper: extract confidence + disease name safely (no TS assumptions)
  */
 function extractHealthFields(summary: HealthAssessmentSummary): {
   confidence: number;
@@ -97,6 +98,52 @@ function extractHealthFields(summary: HealthAssessmentSummary): {
   return { confidence, diseaseName };
 }
 
+function toDayKeyFromDoc(data: any): string | null {
+  if (typeof data?.createdDay === "string" && data.createdDay.length >= 10) {
+    return data.createdDay.slice(0, 10);
+  }
+
+  const ts = data?.createdAt;
+  if (ts && typeof ts.toDate === "function") {
+    const d = ts.toDate();
+    return d ? d.toISOString().slice(0, 10) : null;
+  }
+
+  if (typeof data?.createdAtLocal === "number") {
+    const d = new Date(data.createdAtLocal);
+    return isNaN(d.getTime()) ? null : d.toISOString().slice(0, 10);
+  }
+
+  return null;
+}
+
+// -----------------------------
+// INTERNAL: recompute lastHealthAssessmentAt (sync dashboard)
+// -----------------------------
+async function recomputeLastHealthAssessmentAt() {
+  try {
+    const q = query(
+      collection(db, "health_assessments"),
+      orderBy("createdAt", "desc"),
+      limit(1),
+    );
+    const snap = await getDocs(q);
+    const newest = snap.docs[0]?.data() as any | undefined;
+
+    const lastHealthAssessmentAt = newest?.createdAt ?? null;
+
+    const b = writeBatch(db);
+    b.set(
+      doc(db, "analytics", "global"),
+      { lastHealthAssessmentAt },
+      { merge: true },
+    );
+    await b.commit();
+  } catch (e) {
+    console.log("[recomputeLastHealthAssessmentAt] failed:", e);
+  }
+}
+
 // -----------------------------
 // SAVE (user copy + global copy + analytics)
 // -----------------------------
@@ -110,7 +157,7 @@ export async function saveHealthAssessmentScan(params: {
   const userCol = collection(db, "users", params.uid, "health_assessments");
   const globalCol = collection(db, "health_assessments");
 
-  // ✅ one ID for both docs
+  // one ID for both docs
   const userDoc = doc(userCol);
   const globalDoc = doc(globalCol, userDoc.id);
 
@@ -120,8 +167,8 @@ export async function saveHealthAssessmentScan(params: {
   const success = confidence >= 0.5;
   const today = dayKeyNow();
 
-  // ✅ build payload then sanitize undefined deep fields
-  const rawPayload = {
+  // build payload then sanitize undefined deep fields
+  const rawPayload = stripUndefined({
     ...params.summary,
     uid: params.uid,
 
@@ -131,15 +178,19 @@ export async function saveHealthAssessmentScan(params: {
     addressText: params.addressText ?? null,
 
     createdDay: today,
-    createdAt: serverTimestamp(),
-  };
+  });
 
-  const payload = stripUndefined(rawPayload);
+  // add sentinels AFTER stripUndefined so they don’t get removed
+  const payload = {
+    ...rawPayload,
+    createdAt: serverTimestamp(),
+    createdAtLocal: Date.now(),
+  };
 
   batch.set(userDoc, payload);
   batch.set(globalDoc, payload);
 
-  // ✅ analytics/global doc for totals
+  // analytics/global doc for totals
   batch.set(
     doc(db, "analytics", "global"),
     {
@@ -151,7 +202,7 @@ export async function saveHealthAssessmentScan(params: {
     { merge: true },
   );
 
-  // ✅ FIXED PATH: analytics/global/daily/{YYYY-MM-DD}
+  // analytics/global/daily/{YYYY-MM-DD}
   batch.set(
     doc(db, "analytics", "global", "daily", today),
     {
@@ -163,7 +214,7 @@ export async function saveHealthAssessmentScan(params: {
     { merge: true },
   );
 
-  // ✅ Optional: Top diseases per day (also under global)
+  // top diseases per day
   if (diseaseName) {
     batch.set(
       doc(
@@ -180,7 +231,7 @@ export async function saveHealthAssessmentScan(params: {
     );
   }
 
-  // ✅ per-user counter
+  // per-user counter
   batch.set(
     doc(db, "users", params.uid),
     {
@@ -233,46 +284,62 @@ export async function fetchHealthAssessmentScanById(params: {
 }
 
 // -----------------------------
-// DELETE (user + global + analytics decrement)
+// DELETE (user/admin + global + analytics decrement + recompute last)
 // -----------------------------
 export async function deleteHealthAssessmentScan(params: {
-  uid: string;
+  uid?: string; // optional (admin delete might not pass it)
   scanId: string;
 }) {
-  if (!params.uid || !params.scanId) throw new Error("Missing uid/scanId");
+  if (!params.scanId) throw new Error("Missing scanId");
 
-  const userRef = doc(
-    db,
-    "users",
-    params.uid,
-    "health_assessments",
-    params.scanId,
-  );
   const globalRef = doc(db, "health_assessments", params.scanId);
 
-  const snap = await getDoc(userRef);
-  const data: any = snap.exists() ? snap.data() : null;
+  // Discover from global doc first (admin-friendly)
+  let uid: string | null = params.uid ?? null;
+  let accessToken: string | null = null;
+  let diseaseName: string | null = null;
+  let createdDay: string | null = null;
+  let success: boolean | null = null;
 
-  const accessToken: string | null = data?.accessToken ?? null;
-  const diseaseName: string | null =
-    typeof data?.diseaseName === "string" ? data.diseaseName : null;
+  try {
+    const g = await getDoc(globalRef);
+    if (g.exists()) {
+      const data: any = g.data();
+      uid = typeof data?.uid === "string" ? data.uid : uid;
 
-  const createdDay: string | null =
-    typeof data?.createdDay === "string"
-      ? data.createdDay
-      : (() => {
-          const ts = data?.createdAt;
-          const d =
-            typeof ts?.toDate === "function"
-              ? ts.toDate()
-              : typeof data?.createdAtLocal === "number"
-                ? new Date(data.createdAtLocal)
-                : null;
-          return d ? d.toISOString().slice(0, 10) : null;
-        })();
+      accessToken = (data?.accessToken ?? null) as string | null;
+      diseaseName =
+        typeof data?.diseaseName === "string" ? data.diseaseName : null;
+      createdDay = toDayKeyFromDoc(data);
+      success = typeof data?.success === "boolean" ? data.success : null;
+    }
+  } catch (e) {
+    console.log("[deleteHealthAssessmentScan] global getDoc failed:", e);
+  }
 
-  const success: boolean | null =
-    typeof data?.success === "boolean" ? data.success : null;
+  const userRef = uid
+    ? doc(db, "users", uid, "health_assessments", params.scanId)
+    : null;
+
+  // Fallback: if some fields are missing, try user doc
+  if (userRef && (success === null || createdDay === null || !accessToken)) {
+    try {
+      const u = await getDoc(userRef);
+      if (u.exists()) {
+        const data: any = u.data();
+        accessToken = accessToken ?? data?.accessToken ?? null;
+        diseaseName =
+          diseaseName ??
+          (typeof data?.diseaseName === "string" ? data.diseaseName : null);
+        createdDay = createdDay ?? toDayKeyFromDoc(data);
+        if (success === null && typeof data?.success === "boolean") {
+          success = data.success;
+        }
+      }
+    } catch (e) {
+      console.log("[deleteHealthAssessmentScan] user getDoc failed:", e);
+    }
+  }
 
   // best-effort delete conversation
   if (accessToken) {
@@ -290,7 +357,7 @@ export async function deleteHealthAssessmentScan(params: {
 
   const batch = writeBatch(db);
 
-  batch.delete(userRef);
+  if (userRef) batch.delete(userRef);
   batch.delete(globalRef);
 
   // decrement global totals
@@ -300,6 +367,7 @@ export async function deleteHealthAssessmentScan(params: {
       totalHealthAssessments: increment(-1),
       totalHealthSuccess: increment(success === true ? -1 : 0),
       totalHealthFail: increment(success === false ? -1 : 0),
+      // lastHealthAssessmentAt recomputed after commit
     },
     { merge: true },
   );
@@ -335,11 +403,13 @@ export async function deleteHealthAssessmentScan(params: {
   }
 
   // decrement per-user counter
-  batch.set(
-    doc(db, "users", params.uid),
-    { healthCount: increment(-1), updatedAt: serverTimestamp() },
-    { merge: true },
-  );
+  if (uid) {
+    batch.set(
+      doc(db, "users", uid),
+      { healthCount: increment(-1), updatedAt: serverTimestamp() },
+      { merge: true },
+    );
+  }
 
   try {
     await batch.commit();
@@ -351,108 +421,8 @@ export async function deleteHealthAssessmentScan(params: {
     throw e;
   }
 
+  // keep dashboard synced
+  await recomputeLastHealthAssessmentAt();
+
   return true;
 }
-
-// import { db } from "../../config/firebase";
-// import {
-//   addDoc,
-//   collection,
-//   deleteDoc,
-//   doc,
-//   getDoc,
-//   getDocs,
-//   orderBy,
-//   query,
-//   serverTimestamp,
-// } from "firebase/firestore";
-
-// import type { HealthAssessmentSummary } from "../../types/healthAssessments";
-// import { deleteFlorinConversation, FlorinApiError } from "../florinChat";
-
-// // Firestore doc type
-// export type HealthAssessmentDoc = HealthAssessmentSummary & {
-//   id: string;
-//   createdAt?: any;
-// };
-
-// export async function saveHealthAssessmentScan(params: {
-//   uid: string;
-//   summary: HealthAssessmentSummary;
-// }) {
-//   const ref = collection(db, "users", params.uid, "health_assessments");
-
-//   const docRef = await addDoc(ref, {
-//     ...params.summary,
-//     createdAt: serverTimestamp(),
-//   });
-
-//   return docRef.id;
-// }
-
-// export async function fetchHealthAssessmentScans(
-//   uid: string,
-// ): Promise<HealthAssessmentDoc[]> {
-//   const ref = collection(db, "users", uid, "health_assessments");
-//   const q = query(ref, orderBy("createdAt", "desc"));
-
-//   const snapshot = await getDocs(q);
-
-//   return snapshot.docs.map((d) => ({
-//     id: d.id,
-//     ...d.data(),
-//   })) as HealthAssessmentDoc[];
-// }
-
-// export async function fetchHealthAssessmentScanById(params: {
-//   uid: string;
-//   scanId: string;
-// }): Promise<HealthAssessmentDoc | null> {
-//   const ref = doc(db, "users", params.uid, "health_assessments", params.scanId);
-//   const snap = await getDoc(ref);
-//   if (!snap.exists()) return null;
-
-//   return { id: snap.id, ...(snap.data() as any) } as HealthAssessmentDoc;
-// }
-
-// /**
-//  *  Delete the health assessment doc AND its Plant.id conversation (if it exists).
-//  * - Reads the doc first to get accessToken
-//  * - Attempts to delete conversation (404/NOT_FOUND is fine)
-//  * - Deletes Firestore doc
-//  */
-// export async function deleteHealthAssessmentScan(params: {
-//   uid: string;
-//   scanId: string;
-// }) {
-//   // 1) Read doc to find accessToken (if any)
-//   const ref = doc(db, "users", params.uid, "health_assessments", params.scanId);
-//   const snap = await getDoc(ref);
-
-//   const accessToken: string | null = snap.exists()
-//     ? ((snap.data() as any)?.accessToken ?? null)
-//     : null;
-
-//   // 2) Delete Plant.id conversation if we have a token
-//   if (accessToken) {
-//     try {
-//       await deleteFlorinConversation(accessToken);
-//     } catch (err: any) {
-//       // If conversation doesn't exist anymore, ignore
-//       if (err instanceof FlorinApiError && err.code === "NOT_FOUND") {
-//         // ok
-//       } else {
-//         // optional: log, but don't block deletion
-//         console.log(
-//           "[deleteHealthAssessmentScan] conversation delete failed:",
-//           err,
-//         );
-//       }
-//     }
-//   }
-
-//   // 3) Delete Firestore doc (even if conversation delete failed)
-//   await deleteDoc(ref);
-
-//   return true;
-// }

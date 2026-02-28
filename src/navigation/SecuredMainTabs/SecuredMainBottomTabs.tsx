@@ -1,13 +1,13 @@
 import React from "react";
 import { View } from "react-native";
 import { createBottomTabNavigator } from "@react-navigation/bottom-tabs";
+
 import HomeScreen from "../../screens/home/HomeScreen";
 import ChatbotScreen from "../../screens/chatbot/ChatbotScreen";
 import MapScreen from "../../screens/map/MapScreen";
-import CustomTabBar from "../../components/CustomTabBar";
-import FloatingCameraButton from "../../components/FloatingCameraButton";
-
 import MyGardenScreen from "../../screens/garden/MyGardenScreen";
+
+import CustomTabBar from "../../components/CustomTabBar";
 
 const Tab = createBottomTabNavigator();
 
@@ -26,7 +26,7 @@ export default function SecuredMainBottomTabs() {
         <Tab.Screen
           name="MapScreen"
           component={MapScreen}
-          options={{ title: "Posts Map" }}
+          options={{ title: "Map" }}
         />
         <Tab.Screen
           name="ChatbotScreen"
@@ -36,11 +36,9 @@ export default function SecuredMainBottomTabs() {
         <Tab.Screen
           name="MyGardenScreen"
           component={MyGardenScreen}
-          options={{ title: "My KalikaScan" }}
+          options={{ title: "Garden" }}
         />
       </Tab.Navigator>
-
-      <FloatingCameraButton />
     </View>
   );
 }

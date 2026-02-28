@@ -98,7 +98,7 @@ export function normalizePhilippinePhone(raw: string) {
 
 // -----------------------------
 // Prevent duplicate "pending" applications for same uid
-// ✅ IMPORTANT: query USER mirror (NOT global) to avoid permission issues.
+//  IMPORTANT: query USER mirror (NOT global) to avoid permission issues.
 // -----------------------------
 export async function hasPendingExpertApplication(uid: string) {
   if (!uid) return false;
@@ -142,7 +142,7 @@ export async function submitExpertApplication(params: {
   const globalDoc = doc(globalCol); // new id
   const userDoc = doc(userCol, globalDoc.id); // same id
 
-  const rawPayload: Omit<ExpertApplicationDoc, "id"> = {
+  const rawPayload = stripUndefined({
     uid: params.uid,
     displayName: (params.displayName ?? "Unknown").trim() || "Unknown",
     email: (params.email ?? "N/A").trim() || "N/A",
@@ -152,20 +152,23 @@ export async function submitExpertApplication(params: {
     specialization: (params.specialization ?? "").trim(),
     yearsExperience: Number(params.yearsExperience || 0),
 
-    organization: (params.organization ?? null) as any,
-    location: (params.location ?? null) as any,
-    credentialsLink: (params.credentialsLink ?? null) as any,
-    note: (params.note ?? null) as any,
+    organization: params.organization ?? null,
+    location: params.location ?? null,
+    credentialsLink: params.credentialsLink ?? null,
+    note: params.note ?? null,
 
     status: "pending",
-    createdAt: serverTimestamp(),
 
     reviewedAt: null,
     reviewedBy: null,
     adminNote: null,
-  };
+  });
 
-  const payload = stripUndefined(rawPayload);
+  const payload = {
+    ...rawPayload,
+    createdAt: serverTimestamp(),
+    createdAtLocal: Date.now(),
+  };
 
   const batch = writeBatch(db);
   batch.set(globalDoc, payload);

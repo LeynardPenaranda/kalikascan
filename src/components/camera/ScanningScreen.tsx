@@ -36,6 +36,12 @@ const isValidLocation = (loc: any): loc is Location => {
   );
 };
 
+function normalizeProbability(raw: any): number | null {
+  if (typeof raw !== "number" || !Number.isFinite(raw)) return null;
+  const normalized = raw > 1 ? raw / 100 : raw; // supports 0..100 or 0..1
+  return Math.max(0, Math.min(1, normalized));
+}
+
 const ScanningScreen: FC<Props> = ({
   imagesUri,
   imagesBase64,
@@ -45,7 +51,9 @@ const ScanningScreen: FC<Props> = ({
   const navigation = useNavigation<any>();
 
   const { uid } = useSelector((s: RootState) => s.userSlice);
-  const { status, error, lastScan } = useSelector(
+
+  //  include activeRunId (important!)
+  const { status, error, lastScan, activeRunId } = useSelector(
     (s: RootState) => s.scanImagesSlice,
   );
 
@@ -56,6 +64,9 @@ const ScanningScreen: FC<Props> = ({
 
   // prevent double-trigger if deps change (location/images arriving slightly later)
   const startedRef = useRef(false);
+
+  // prevent double-navigation
+  const navigatedRef = useRef(false);
 
   useEffect(() => {
     const start = async () => {
@@ -94,14 +105,49 @@ const ScanningScreen: FC<Props> = ({
   }, [uid, imagesUri, userLocation, dispatch, myRunId]);
 
   useEffect(() => {
-    // only navigate if succeeded scan belongs to THIS run
-    if (status === "succeeded" && lastScan?.runId === myRunId) {
+    //  helpful debug (remove later)
+    // console.log("SCAN STATE:", {
+    //   status,
+    //   myRunId,
+    //   activeRunId,
+    //   lastRunId: lastScan?.runId,
+    //   hasLastScan: !!lastScan,
+    // });
+
+    if (navigatedRef.current) return;
+
+    //  IMPORTANT: use activeRunId gate (more reliable than lastScan.runId)
+    if (status === "succeeded" && activeRunId === myRunId && lastScan) {
+      const summary = lastScan.summary;
+
+      const binary = summary?.isPlant?.binary; // strongest signal
+      const isPlantProb01 =
+        normalizeProbability(summary?.isPlant?.probability) ??
+        normalizeProbability(summary?.probability); // fallback
+
+      //  Redirect rule: below 10% OR explicit binary false
+      const notPlant =
+        binary === false ||
+        (typeof isPlantProb01 === "number" && isPlantProb01 < 0.1);
+
+      navigatedRef.current = true;
+
       navigation.reset({
         index: 0,
-        routes: [{ name: "ResultScreen" }],
+        routes: [
+          notPlant
+            ? {
+                name: "NotAPlantScreen",
+                params: {
+                  imagesUri,
+                  confidence: isPlantProb01, // optional display 0..1
+                },
+              }
+            : { name: "ResultScreen" },
+        ],
       });
     }
-  }, [status, lastScan?.runId, myRunId, navigation]);
+  }, [status, activeRunId, myRunId, lastScan, navigation, imagesUri]);
 
   const goHomeAndReset = () => {
     navigation.reset({
@@ -142,7 +188,6 @@ const ScanningScreen: FC<Props> = ({
           <>
             <Text style={styles.subtitle}>❌ {errorMessage}</Text>
 
-            {/*  Only show this button when there's an error */}
             <TouchableOpacity
               style={styles.homeBtn}
               onPress={goHomeAndReset}

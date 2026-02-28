@@ -185,7 +185,7 @@ export default function Camera({ setIsCameraOpen }: CameraProps) {
     if (!finalLocation) {
       Alert.alert(
         "Location not ready",
-        "Please wait for GPS or choose a location.",
+        "Please wait for GPS or choose an image instead.",
       );
       return;
     }

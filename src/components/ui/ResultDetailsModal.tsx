@@ -360,7 +360,12 @@ const ResultDetailsModal: FC<Props> = ({ visible, onClose, scan }) => {
 
             {/* Scientific name + Copy */}
             <View style={styles.titleRow}>
-              <AppheaderText style={styles.title}>
+              <AppheaderText
+                style={[
+                  styles.title,
+                  { fontFamily: "Poppins-ExtraBoldItalic" },
+                ]}
+              >
                 {plant?.name || "Unknown Plant"}
               </AppheaderText>
 

@@ -24,6 +24,7 @@ export type AuthStackParamList = {
   SignUpScreen: undefined;
   SecuredMainBottomTabs: undefined;
   AuthStack: undefined;
+  NotAPlantScreen: undefined;
 
   FlorinScreen: {
     accessToken: string | null;

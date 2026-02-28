@@ -28,6 +28,11 @@ export default function App() {
     "Poppins-Light": require("./src/assets/fonts/Poppins-Light.ttf"),
     "Poppins-Medium": require("./src/assets/fonts/Poppins-Medium.ttf"),
     "Poppins-Bold": require("./src/assets/fonts/Poppins-Bold.ttf"),
+    "Poppins-BlackItalic": require("./src/assets/fonts/Poppins-BlackItalic.ttf"),
+    "Poppins-BoldItalic": require("./src/assets/fonts/Poppins-BoldItalic.ttf"),
+    "Poppins-ExtraBoldItalic": require("./src/assets/fonts/Poppins-ExtraBoldItalic.ttf"),
+    "Poppins-Italic": require("./src/assets/fonts/Poppins-Italic.ttf"),
+    "Poppins-SemiBoldItalic": require("./src/assets/fonts/Poppins-SemiBoldItalic.ttf"),
   });
 
   useEffect(() => {

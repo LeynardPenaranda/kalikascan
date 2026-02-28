@@ -21,6 +21,8 @@ import {
   RefreshControl,
   AppState,
   AppStateStatus,
+  KeyboardAvoidingView,
+  Platform,
 } from "react-native";
 import { s, vs } from "react-native-size-matters";
 import { AppColors } from "../../styles/colors";
@@ -42,15 +44,11 @@ import {
 import { NavigationStackParamList } from "../../types/navigation";
 
 import useLocation from "../../hooks/useLocation";
-
-// refactored utils
 import {
   getGreetingNow,
   getHeaderSubtitleNow,
   computeDiscoveredCount,
 } from "../../utils/homeHelper";
-
-// your refactored cards (separate files)
 import SectionHeader from "../../components/home-cards/SectionHeader";
 import RecentPlantCard from "../../components/home-cards/RecentPlantCard";
 import FlorinCard from "../../components/home-cards/FlorinCard";
@@ -70,6 +68,17 @@ import {
   fetchHealthAssessmentScans,
   type HealthAssessmentDoc,
 } from "../../api/fetch-firebase-docs/healthAssessmentScans";
+
+// ✅ autocomplete + KB modal
+import {
+  searchPlantIdByName,
+  type PlantIdNameSearchEntity,
+} from "../../api/plantIdNameSearch";
+import {
+  fetchPlantIdKbPlantDetails,
+  type PlantIdKbPlantDetails,
+} from "../../api/plantIdKbPlantDetails";
+import PlantKbDetailsModal from "../../components/ui/PlantKbDetailsModal";
 
 /**
  * normalize values that might be 0..1 OR 0..100
@@ -120,7 +129,7 @@ const getConfidence = (p?: number | null) => {
 };
 
 // ---------------------------
-//  HOME HEALTH LABEL HELPERS (same behavior as MyGarden)
+//  HOME HEALTH LABEL HELPERS
 // ---------------------------
 function getDiseaseSuggestions(doc: HealthAssessmentDoc): any[] {
   const res = (doc as any)?.response?.result;
@@ -145,7 +154,7 @@ function getTopDiseaseName(doc: HealthAssessmentDoc): string | null {
 }
 
 /**
- * Accuracy (same as your modal/result logic):
+ * Accuracy:
  * - Healthy => use isHealthyProbability
  * - Unhealthy => topDisease.probability
  * - Else => isPlantProbability
@@ -160,12 +169,6 @@ function getHealthAccuracyProb(doc: HealthAssessmentDoc): number | null {
   return normalizeProbability(doc.isPlantProbability);
 }
 
-/**
- * Dynamic grammar:
- * - Healthy -> "Healthy"
- * - 1 disease -> "Disease: <name>"
- * - 2+ diseases -> "Diseases: <name>"
- */
 function getHealthCardLabel(doc: HealthAssessmentDoc) {
   if (doc.isHealthyBinary === true) {
     return { text: "Healthy", tone: "healthy" as const };
@@ -191,11 +194,10 @@ const HomeScreen: FC = () => {
     (state: RootState) => state.userSlice,
   );
 
-  // ✅ Loader gate: if still no uid, show loader (avoids rendering stale home)
+  //  Loader gate
   const [waitingForUser, setWaitingForUser] = useState(true);
 
   useEffect(() => {
-    // give auth state a small moment to hydrate (prevents flicker)
     const t = setTimeout(() => setWaitingForUser(!uid), 150);
     return () => clearTimeout(t);
   }, [uid]);
@@ -203,20 +205,120 @@ const HomeScreen: FC = () => {
   const [search, setSearch] = useState("");
   const inputRef = useRef<TextInput>(null);
 
+  // ✅ autocomplete state
+  const [showSuggest, setShowSuggest] = useState(false);
+  const [suggestLoading, setSuggestLoading] = useState(false);
+  const [suggestions, setSuggestions] = useState<PlantIdNameSearchEntity[]>([]);
+  const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // ✅ KB modal state (tap suggestion row)
+  const [kbOpen, setKbOpen] = useState(false);
+  const [kbLoading, setKbLoading] = useState(false);
+  const [kbError, setKbError] = useState<string | null>(null);
+  const [kbData, setKbData] = useState<PlantIdKbPlantDetails | null>(null);
+  const kbFetchingRef = useRef(false);
+
+  const closeKbModal = useCallback(() => {
+    setKbOpen(false);
+    setKbLoading(false);
+    setKbError(null);
+    setKbData(null);
+    kbFetchingRef.current = false;
+  }, []);
+
+  const closeSuggest = useCallback(() => {
+    setShowSuggest(false);
+  }, []);
+
+  // ✅ Keyboard behavior fix:
+  // - DO NOT blur on keyboard hide (this often causes "can't open keyboard again")
+  // - Just keep suggestions state clean if empty
+  useEffect(() => {
+    const sub = Keyboard.addListener("keyboardDidHide", () => {
+      if (search.trim().length === 0) {
+        setShowSuggest(false);
+        setSuggestions([]);
+      }
+    });
+
+    return () => sub.remove();
+  }, [search]);
+
+  // ✅ Debounced live suggestions
+  useEffect(() => {
+    const q = search.trim();
+
+    if (!q) {
+      if (debounceRef.current) clearTimeout(debounceRef.current);
+      setSuggestions([]);
+      setSuggestLoading(false);
+      setShowSuggest(false);
+      return;
+    }
+
+    setShowSuggest(true);
+
+    if (debounceRef.current) clearTimeout(debounceRef.current);
+
+    debounceRef.current = setTimeout(async () => {
+      try {
+        setSuggestLoading(true);
+        const res = await searchPlantIdByName({ q });
+        setSuggestions((res?.entities ?? []).slice(0, 20));
+      } catch (e) {
+        setSuggestions([]);
+      } finally {
+        setSuggestLoading(false);
+      }
+    }, 250);
+
+    return () => {
+      if (debounceRef.current) clearTimeout(debounceRef.current);
+    };
+  }, [search]);
+
+  const onPressSuggestion = useCallback(
+    async (entity: PlantIdNameSearchEntity) => {
+      if (kbFetchingRef.current) return;
+      kbFetchingRef.current = true;
+
+      try {
+        setKbError(null);
+        setKbData(null);
+        setKbLoading(true);
+        setKbOpen(true);
+
+        closeSuggest();
+        Keyboard.dismiss();
+
+        const res = await fetchPlantIdKbPlantDetails({
+          accessToken: entity.access_token,
+        });
+
+        setKbData(res);
+      } catch (e: any) {
+        setKbError(e?.message ?? "Failed to load plant details.");
+      } finally {
+        setKbLoading(false);
+        setTimeout(() => {
+          kbFetchingRef.current = false;
+        }, 250);
+      }
+    },
+    [closeSuggest],
+  );
+
   // ---------------------------
-  // PLANT DETAILS MODAL STATE
+  // MODALS
   // ---------------------------
   const [selectedScan, setSelectedScan] = useState<PlantScanHome | null>(null);
   const [detailsOpen, setDetailsOpen] = useState(false);
 
-  // ---------------------------
-  //  HEALTH DETAILS MODAL STATE
-  // ---------------------------
   const [selectedHealth, setSelectedHealth] =
     useState<HealthAssessmentDoc | null>(null);
   const [healthDetailsOpen, setHealthDetailsOpen] = useState(false);
 
-  // greeting + subtitle (dynamic)
+  // greeting + subtitle
   const greeting = useMemo(() => getGreetingNow(), []);
   const headerSubtitle = useMemo(() => getHeaderSubtitleNow(), []);
 
@@ -228,13 +330,11 @@ const HomeScreen: FC = () => {
   // ---------------------------
   const [refreshTick, setRefreshTick] = useState(0);
 
-  // recent plant scans (hook must accept refreshKey as 2nd arg)
   const { scans: recentScans, loading: loadingScans } = useRecentPlantScans(
     uid,
     refreshTick,
   );
 
-  // nearby discoveries (hook must accept refreshKey in params as refreshKey)
   const { items: nearbyItems, loading: loadingNearby } = useNearbyDiscoveries({
     latitude,
     longitude,
@@ -276,11 +376,11 @@ const HomeScreen: FC = () => {
     [uid],
   );
 
-  // ✅ One refresh function
   const refreshAll = useCallback(
     async (opts?: { silent?: boolean }) => {
       if (!uid) return;
       await loadHealth({ silent: opts?.silent ?? true });
+
       setRefreshTick((t) => t + 1);
     },
     [uid, loadHealth],
@@ -289,22 +389,18 @@ const HomeScreen: FC = () => {
   // ---------------------------
   // AUTO REFRESH TRIGGERS
   // ---------------------------
-
-  // (1) when uid becomes available (login)
   useEffect(() => {
     if (!uid) return;
     setWaitingForUser(false);
     refreshAll({ silent: false });
   }, [uid, refreshAll]);
 
-  // (2) when user navigates back to this screen
   useFocusEffect(
     useCallback(() => {
       refreshAll({ silent: true });
     }, [refreshAll]),
   );
 
-  // (3) refresh when app resumes
   useEffect(() => {
     const onAppStateChange = (next: AppStateStatus) => {
       if (next === "active") refreshAll({ silent: true });
@@ -314,7 +410,7 @@ const HomeScreen: FC = () => {
   }, [refreshAll]);
 
   // ---------------------------
-  //  PULL-TO-REFRESH
+  // PULL-TO-REFRESH
   // ---------------------------
   const [refreshing, setRefreshing] = useState(false);
 
@@ -345,9 +441,7 @@ const HomeScreen: FC = () => {
     [navigation],
   );
 
-  // ---------------------------
-  // MODAL OPEN/CLOSE (PLANT)
-  // ---------------------------
+  // modals
   const openDetails = useCallback((scan: PlantScanHome) => {
     setSelectedScan(scan);
     setDetailsOpen(true);
@@ -358,9 +452,6 @@ const HomeScreen: FC = () => {
     setSelectedScan(null);
   }, []);
 
-  // ---------------------------
-  //  MODAL OPEN/CLOSE (HEALTH)
-  // ---------------------------
   const openHealthDetails = useCallback((doc: HealthAssessmentDoc) => {
     setSelectedHealth(doc);
     setHealthDetailsOpen(true);
@@ -371,7 +462,6 @@ const HomeScreen: FC = () => {
     setSelectedHealth(null);
   }, []);
 
-  // plant list item
   const renderRecent = useCallback(
     ({ item }: { item: PlantScanHome }) => (
       <RecentPlantCard
@@ -385,31 +475,15 @@ const HomeScreen: FC = () => {
 
   const firstName = displayName?.trim().split(/\s+/)[0];
 
-  // prevent double navigation
-  const searchingRef = useRef(false);
-
+  // ✅ NO REDIRECT NOW
   const triggerSearch = useCallback(() => {
-    const q = search.trim();
-
-    if (!q) {
+    if (search.trim().length === 0) {
       inputRef.current?.focus();
       return;
     }
-
-    if (searchingRef.current) return;
-    searchingRef.current = true;
-
     Keyboard.dismiss();
+  }, [search]);
 
-    navigation.navigate("PlantSearchResultsScreen" as any, { initialQuery: q });
-    setSearch("");
-
-    setTimeout(() => {
-      searchingRef.current = false;
-    }, 350);
-  }, [navigation, search]);
-
-  // HEALTH card renderer
   const renderHealth = useCallback(
     ({ item }: { item: HealthAssessmentDoc }) => {
       const accuracyProb = getHealthAccuracyProb(item);
@@ -479,7 +553,6 @@ const HomeScreen: FC = () => {
     [openHealthDetails],
   );
 
-  // ✅ SHOW LOADER WHILE WAITING FOR USER/UID
   if (waitingForUser) {
     return (
       <View
@@ -503,244 +576,332 @@ const HomeScreen: FC = () => {
   }
 
   return (
-    <View style={styles.container}>
-      {/* Header */}
-      <View style={styles.introUserContainer}>
-        <View style={{ flex: 1, paddingRight: s(10) }}>
-          <AppheaderText style={{ color: "white" }}>
-            {greeting.label}, {firstName || "there"} {greeting.emoji}
-          </AppheaderText>
+    <KeyboardAvoidingView
+      style={styles.container}
+      behavior={Platform.OS === "ios" ? "padding" : undefined}
+      keyboardVerticalOffset={Platform.OS === "ios" ? 8 : 0}
+    >
+      <View style={styles.container}>
+        {/* Header */}
+        <View style={styles.introUserContainer}>
+          <View style={{ flex: 1, paddingRight: s(10) }}>
+            <AppheaderText style={{ color: "white", fontSize: s(20) }}>
+              {greeting.label}, {firstName || "there"} {greeting.emoji}
+            </AppheaderText>
 
-          <AppText style={{ color: "white", fontSize: s(13) }}>
-            {headerSubtitle}
-          </AppText>
-        </View>
+            <AppText style={{ color: "white", fontSize: s(13) }}>
+              {headerSubtitle}
+            </AppText>
+          </View>
 
-        <TouchableOpacity onPress={goProfile}>
-          <Image
-            source={
-              imageUrl
-                ? { uri: imageUrl }
-                : {
-                    uri: "https://res.cloudinary.com/dn2iechhl/image/upload/v1770614019/dnvu5qi7voondxp2zpmg.png",
-                  }
-            }
-            style={styles.avatar}
-          />
-        </TouchableOpacity>
-      </View>
-
-      {/* Search input */}
-      <Pressable
-        style={styles.inputContainer}
-        onPress={() => inputRef.current?.focus()}
-      >
-        <TextInput
-          ref={(r) => {
-            inputRef.current = r;
-          }}
-          style={styles.input}
-          placeholder="Search a Plant"
-          value={search}
-          onChangeText={setSearch}
-          returnKeyType="search"
-          onSubmitEditing={triggerSearch}
-          submitBehavior="blurAndSubmit"
-        />
-
-        <View
-          pointerEvents="box-none"
-          style={{ position: "absolute", top: s(-10), left: s(35) }}
-        >
-          <Pressable onPress={triggerSearch} hitSlop={12}>
-            <FontAwesome name="search" size={20} color="gray" />
-          </Pressable>
-        </View>
-      </Pressable>
-
-      <ScrollView
-        contentContainerStyle={styles.scrollContent}
-        showsVerticalScrollIndicator={false}
-        keyboardShouldPersistTaps="handled"
-        refreshControl={
-          <RefreshControl
-            refreshing={refreshing}
-            onRefresh={onRefresh}
-            tintColor={AppColors.button}
-            colors={[AppColors.button]}
-          />
-        }
-      >
-        <View style={{ width: "100%", paddingHorizontal: s(20) }}>
-          <TouchableOpacity
-            activeOpacity={0.85}
-            onPress={() => navigation.navigate("HealthCameraScreen" as any)}
-            style={{
-              backgroundColor: AppColors.button,
-              width: "100%",
-              borderRadius: s(14),
-              paddingVertical: vs(14),
-              paddingHorizontal: s(16),
-              flexDirection: "row",
-              alignItems: "center",
-              justifyContent: "space-between",
-              elevation: s(8),
-              shadowColor: "#000",
-              shadowOpacity: 0.15,
-              shadowRadius: 10,
-              shadowOffset: { width: 0, height: 6 },
-            }}
-          >
-            <View style={{ flex: 1, paddingRight: s(12) }}>
-              <Text
-                style={{ color: "white", fontSize: s(14), fontWeight: "700" }}
-                numberOfLines={1}
-              >
-                Scan Plant Health
-              </Text>
-
-              <Text
-                style={{
-                  color: "rgba(255,255,255,0.85)",
-                  fontSize: s(11),
-                  marginTop: vs(2),
-                }}
-                numberOfLines={1}
-              >
-                Detect possible disease from a photo
-              </Text>
-            </View>
-
-            <View
-              style={{ flexDirection: "row", alignItems: "center", gap: s(10) }}
-            >
-              <View
-                style={{
-                  width: s(34),
-                  height: s(34),
-                  borderRadius: s(10),
-                  backgroundColor: "rgba(255,255,255,0.18)",
-                  alignItems: "center",
-                  justifyContent: "center",
-                }}
-              >
-                <AntDesign name="scan" size={18} color="white" />
-              </View>
-
-              <View
-                style={{
-                  width: s(34),
-                  height: s(34),
-                  borderRadius: s(10),
-                  backgroundColor: "rgba(255,255,255,0.18)",
-                  alignItems: "center",
-                  justifyContent: "center",
-                }}
-              >
-                <FontAwesome5 name="disease" size={16} color="white" />
-              </View>
-            </View>
+          <TouchableOpacity onPress={goProfile}>
+            <Image
+              source={
+                imageUrl
+                  ? { uri: imageUrl }
+                  : {
+                      uri: "https://res.cloudinary.com/dn2iechhl/image/upload/v1770614019/dnvu5qi7voondxp2zpmg.png",
+                    }
+              }
+              style={styles.avatar}
+            />
           </TouchableOpacity>
         </View>
 
-        {/* Recent Health Assessments */}
-        <SectionHeader title="Recent Health Assessments" styles={styles} />
-
-        {loadingHealth ? (
-          <View style={{ paddingVertical: vs(16), alignItems: "center" }}>
-            <ActivityIndicator size="small" color={AppColors.button} />
-            <Text
-              style={{
-                marginTop: 6,
-                color: "#666",
-                fontFamily: "Poppins-Regular",
-              }}
-            >
-              Loading health assessments...
-            </Text>
-          </View>
-        ) : (
-          <FlatList
-            horizontal
-            data={healthScans.slice(0, 10)}
-            keyExtractor={(item) => item.id}
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={{ paddingHorizontal: s(16) }}
-            renderItem={renderHealth}
-            ListEmptyComponent={
-              <View style={styles.emptyWrap}>
-                <Text style={styles.emptyText}>
-                  No health scans yet. Try Plant Health Assessment 🩺🌿
-                </Text>
-              </View>
-            }
+        {/* Tap outside overlay (closes suggestions, doesn't block input) */}
+        {showSuggest && (
+          <Pressable
+            style={styles.backdrop}
+            onPress={() => {
+              closeSuggest();
+              Keyboard.dismiss();
+            }}
           />
         )}
 
-        {/* Existing plant scans section */}
-        <SectionHeader title="Last Identified" styles={styles} />
+        {/* Search input */}
+        <View style={styles.inputContainer}>
+          <View style={styles.searchBox}>
+            <Pressable onPress={triggerSearch} hitSlop={12}>
+              <FontAwesome name="search" size={20} color="gray" />
+            </Pressable>
 
-        {loadingScans ? (
-          <View style={{ paddingVertical: vs(16), alignItems: "center" }}>
-            <ActivityIndicator size="small" color={AppColors.button} />
-            <Text
-              style={{
-                marginTop: 6,
-                color: "#666",
-                fontFamily: "Poppins-Regular",
+            <TextInput
+              ref={(r) => {
+                inputRef.current = r;
               }}
-            >
-              Loading your recent scans...
-            </Text>
+              style={styles.input}
+              placeholder="Search a Plant"
+              value={search}
+              onChangeText={(t) => {
+                setSearch(t);
+                setShowSuggest(t.trim().length > 0);
+              }}
+              returnKeyType="search"
+              onSubmitEditing={triggerSearch}
+              onFocus={() => {
+                if (search.trim().length > 0) setShowSuggest(true);
+              }}
+            />
           </View>
-        ) : (
-          <FlatList
-            horizontal
-            data={recentScans}
-            keyExtractor={(item) => item.id}
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={{ paddingHorizontal: s(16) }}
-            renderItem={renderRecent}
-            ListEmptyComponent={
-              <View style={styles.emptyWrap}>
-                <Text style={styles.emptyText}>
-                  No scans yet. Try scanning your first plant 🌿
+
+          {/* ✅ Suggestions dropdown (scrollable + above everything) */}
+          {showSuggest && (
+            <View style={styles.suggestPanel}>
+              {suggestLoading ? (
+                <View style={styles.suggestRow}>
+                  <ActivityIndicator />
+                  <Text style={styles.suggestHint}>Searching...</Text>
+                </View>
+              ) : suggestions.length === 0 ? (
+                <View style={styles.suggestRow}>
+                  <Text style={styles.suggestHint}>No suggestions.</Text>
+                </View>
+              ) : (
+                <FlatList
+                  data={suggestions}
+                  keyExtractor={(it) => it.access_token}
+                  style={{ maxHeight: vs(250) }}
+                  keyboardShouldPersistTaps="handled"
+                  nestedScrollEnabled
+                  showsVerticalScrollIndicator
+                  renderItem={({ item, index }) => (
+                    <Pressable
+                      onPress={() => onPressSuggestion(item)}
+                      style={({ pressed }) => [
+                        styles.suggestItem,
+                        pressed && { opacity: 0.7 },
+                        index === suggestions.length - 1 && {
+                          borderBottomWidth: 0,
+                        },
+                      ]}
+                    >
+                      <Text style={styles.suggestTitle} numberOfLines={1}>
+                        {item.entity_name}
+                      </Text>
+                      <Text style={styles.suggestSub} numberOfLines={1}>
+                        Matched in:{" "}
+                        <Text style={styles.suggestSubBold}>
+                          {item.matched_in}
+                        </Text>
+                      </Text>
+                    </Pressable>
+                  )}
+                />
+              )}
+            </View>
+          )}
+        </View>
+
+        <ScrollView
+          contentContainerStyle={styles.scrollContent}
+          showsVerticalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
+          refreshControl={
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={onRefresh}
+              tintColor={AppColors.button}
+              colors={[AppColors.button]}
+            />
+          }
+        >
+          <View style={{ width: "100%", paddingHorizontal: s(20) }}>
+            <Pressable
+              onPress={() => navigation.navigate("HealthCameraScreen" as any)}
+              android_ripple={{ color: "rgba(255,255,255,0.2)" }}
+              style={({ pressed }) => [
+                {
+                  backgroundColor: AppColors.button,
+                  width: "100%",
+                  borderRadius: s(16),
+                  paddingVertical: vs(16),
+                  paddingHorizontal: s(18),
+                  flexDirection: "row",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  elevation: s(10),
+                  shadowColor: "#000",
+                  shadowOpacity: 0.25,
+                  shadowRadius: 12,
+                  shadowOffset: { width: 0, height: 8 },
+                  transform: [{ scale: pressed ? 0.97 : 1 }],
+                  opacity: pressed ? 0.9 : 1,
+                },
+              ]}
+            >
+              <View style={{ flex: 1, paddingRight: s(12) }}>
+                <Text
+                  style={{
+                    color: "white",
+                    fontSize: s(15),
+                    fontWeight: "800",
+                  }}
+                  numberOfLines={1}
+                >
+                  Press to Scan Plant Health
+                </Text>
+
+                <Text
+                  style={{
+                    color: "rgba(255,255,255,0.9)",
+                    fontSize: s(12),
+                    marginTop: vs(4),
+                    fontWeight: "500",
+                  }}
+                  numberOfLines={1}
+                >
+                  Tap to check your plant for disease
                 </Text>
               </View>
-            }
+
+              <View
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: s(10),
+                }}
+              >
+                <View
+                  style={{
+                    width: s(38),
+                    height: s(38),
+                    borderRadius: s(12),
+                    backgroundColor: "rgba(255,255,255,0.2)",
+                    alignItems: "center",
+                    justifyContent: "center",
+                  }}
+                >
+                  <AntDesign name="scan" size={20} color="white" />
+                </View>
+
+                <View
+                  style={{
+                    width: s(38),
+                    height: s(38),
+                    borderRadius: s(12),
+                    backgroundColor: "rgba(255,255,255,0.2)",
+                    alignItems: "center",
+                    justifyContent: "center",
+                  }}
+                >
+                  <FontAwesome5 name="disease" size={17} color="white" />
+                </View>
+              </View>
+            </Pressable>
+          </View>
+
+          {/* Recent Health Assessments */}
+          <SectionHeader title="Recent Health Assessments" styles={styles} />
+
+          {loadingHealth ? (
+            <View style={{ paddingVertical: vs(16), alignItems: "center" }}>
+              <ActivityIndicator size="small" color={AppColors.button} />
+              <Text
+                style={{
+                  marginTop: 6,
+                  color: "#666",
+                  fontFamily: "Poppins-Regular",
+                }}
+              >
+                Loading health assessments...
+              </Text>
+            </View>
+          ) : (
+            <FlatList
+              horizontal
+              data={healthScans.slice(0, 10)}
+              keyExtractor={(item) => item.id}
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={{ paddingHorizontal: s(16) }}
+              renderItem={renderHealth}
+              extraData={refreshTick}
+              ListEmptyComponent={
+                <View style={styles.emptyWrap}>
+                  <Text style={styles.emptyText}>
+                    No health scans yet. Try Plant Health Assessment 🩺🌿
+                  </Text>
+                </View>
+              }
+            />
+          )}
+
+          {/* Last Identified */}
+          <SectionHeader title="Last Identified" styles={styles} />
+
+          {loadingScans ? (
+            <View style={{ paddingVertical: vs(16), alignItems: "center" }}>
+              <ActivityIndicator size="small" color={AppColors.button} />
+              <Text
+                style={{
+                  marginTop: 6,
+                  color: "#666",
+                  fontFamily: "Poppins-Regular",
+                }}
+              >
+                Loading your recent scans...
+              </Text>
+            </View>
+          ) : (
+            <FlatList
+              horizontal
+              data={recentScans}
+              keyExtractor={(item) => item.id}
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={{ paddingHorizontal: s(16) }}
+              renderItem={renderRecent}
+              extraData={refreshTick}
+              ListEmptyComponent={
+                <View style={styles.emptyWrap}>
+                  <Text style={styles.emptyText}>
+                    No scans yet. Try scanning your first plant 🌿
+                  </Text>
+                </View>
+              }
+            />
+          )}
+
+          {/* ✅ DO NOT TOUCH BELOW */}
+          <FlorinCard onPressChat={goChatbotTab} styles={styles} />
+
+          <NearbyCard
+            items={nearbyItems}
+            loading={loadingNearby}
+            onPressMap={goMap}
+            styles={styles}
           />
-        )}
 
-        <FlorinCard onPressChat={goChatbotTab} styles={styles} />
+          <MyGardenCard
+            discoveredCount={discoveredCount}
+            onPressCollection={goGarden}
+            styles={styles}
+          />
+        </ScrollView>
 
-        <NearbyCard
-          items={nearbyItems}
-          loading={loadingNearby}
-          onPressMap={goMap}
-          styles={styles}
+        {/* PLANT MODAL */}
+        <ResultDetailsModal
+          visible={detailsOpen}
+          onClose={closeDetails}
+          scan={selectedScan as any}
         />
 
-        <MyGardenCard
-          discoveredCount={discoveredCount}
-          onPressCollection={goGarden}
-          styles={styles}
+        {/* HEALTH MODAL */}
+        <HealthAssessmentDetailsModal
+          visible={healthDetailsOpen}
+          onClose={closeHealthDetails}
+          doc={selectedHealth}
         />
-      </ScrollView>
 
-      {/* PLANT MODAL */}
-      <ResultDetailsModal
-        visible={detailsOpen}
-        onClose={closeDetails}
-        scan={selectedScan as any}
-      />
-
-      {/* HEALTH MODAL */}
-      <HealthAssessmentDetailsModal
-        visible={healthDetailsOpen}
-        onClose={closeHealthDetails}
-        doc={selectedHealth}
-      />
-    </View>
+        {/* KB MODAL from suggestions */}
+        <PlantKbDetailsModal
+          visible={kbOpen}
+          onClose={closeKbModal}
+          loading={kbLoading}
+          data={kbData}
+          error={kbError}
+        />
+      </View>
+    </KeyboardAvoidingView>
   );
 };
 
@@ -766,24 +927,98 @@ const styles = StyleSheet.create({
     paddingVertical: vs(14),
   },
 
+  // ✅ this closes suggestions when tapping outside
+  backdrop: {
+    position: "absolute",
+    top: vs(110), // start below header
+    left: 0,
+    right: 0,
+    bottom: 0,
+    zIndex: 900,
+  },
+
   inputContainer: {
     width: "100%",
     paddingHorizontal: s(20),
-    zIndex: 10,
+    marginTop: vs(-18),
+    zIndex: 1000,
+    elevation: 1000,
   },
-  input: {
+
+  searchBox: {
     width: "100%",
-    height: vs(40),
-    borderRadius: s(20),
+    height: vs(44),
+    borderRadius: s(22),
     backgroundColor: "white",
-    position: "absolute",
-    alignSelf: "center",
-    top: s(-20),
     borderWidth: 1,
     borderColor: "#c5c2c2",
-    paddingHorizontal: s(20),
-    paddingLeft: s(45),
+    paddingHorizontal: s(14),
+    flexDirection: "row",
+    alignItems: "center",
+    gap: s(10),
+  },
+
+  input: {
+    flex: 1,
+    height: "100%",
     fontFamily: "Poppins-Medium",
+    paddingVertical: 0,
+    margin: 0,
+  },
+
+  // ✅ dropdown panel (higher than backdrop)
+  suggestPanel: {
+    marginTop: vs(8),
+    backgroundColor: "white",
+    borderRadius: s(14),
+    borderWidth: 1,
+    borderColor: "#e5e5e5",
+    overflow: "hidden",
+    shadowColor: "#000",
+    shadowOpacity: 0.12,
+    shadowRadius: 14,
+    shadowOffset: { width: 0, height: 10 },
+    elevation: 2000,
+    zIndex: 2000,
+  },
+
+  suggestRow: {
+    paddingHorizontal: s(14),
+    paddingVertical: vs(12),
+    flexDirection: "row",
+    alignItems: "center",
+    gap: s(10),
+  },
+
+  suggestHint: {
+    color: "#666",
+    fontSize: s(12),
+    fontFamily: "Poppins-Regular",
+  },
+
+  suggestItem: {
+    paddingHorizontal: s(14),
+    paddingVertical: vs(10),
+    borderBottomWidth: 1,
+    borderBottomColor: "#f0f0f0",
+  },
+
+  suggestTitle: {
+    fontFamily: "Poppins-Bold",
+    fontSize: s(13),
+    color: "#111",
+    marginBottom: vs(2),
+  },
+
+  suggestSub: {
+    fontFamily: "Poppins-Regular",
+    fontSize: s(11),
+    color: "#666",
+  },
+
+  suggestSubBold: {
+    fontFamily: "Poppins-Bold",
+    color: "#111",
   },
 
   avatar: {

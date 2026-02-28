@@ -42,7 +42,12 @@
           "fonts": [
             "./src/assets/fonts/Poppins-Light.ttf",
             "./src/assets/fonts/Poppins-Medium.ttf",
-            "./src/assets/fonts/Poppins-Bold.ttf"
+            "./src/assets/fonts/Poppins-Bold.ttf",
+            "./src/assets/fonts/Poppins-BlackItalic.ttf",
+            "./src/assets/fonts/Poppins-BoldItalic.ttf",
+            "./src/assets/fonts/Poppins-ExtraBoldItalic.ttf",
+            "./src/assets/fonts/Poppins-Italic.ttf",
+            "./src/assets/fonts/Poppins-SemiBoldItalic.ttf"
           ],
           "android": {
             "fonts": [

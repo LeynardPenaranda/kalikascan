@@ -2,21 +2,20 @@
 import { db } from "../../config/firebase";
 import {
   addDoc,
+  arrayRemove,
+  arrayUnion,
   collection,
+  doc,
+  getDoc,
   getDocs,
+  increment,
+  limit,
   orderBy,
   query,
   serverTimestamp,
-  limit,
-  doc,
   updateDoc,
-  arrayUnion,
-  arrayRemove,
-  increment,
-  getDoc,
   where,
   writeBatch,
-  deleteDoc,
 } from "firebase/firestore";
 
 import type { PlantScanSummary } from "../../utils/plantIdSummary";
@@ -24,7 +23,7 @@ import { getReadableLocation } from "../../utils/getReadableLocation";
 import { DEFAULT_AVATAR } from "../../constants/defaultAvatar";
 import { sendIndiePush } from "../notify";
 
-/**  Comment inside the post doc */
+/** Comment inside the post doc (legacy type; you now store comments in subcollection) */
 export type MapScanComment = {
   uid: string;
   text: string;
@@ -72,19 +71,19 @@ export type MapScanDoc = {
   expertValidatedBy: ExpertSnapshot[];
   invalidatedByExpert: ExpertSnapshot[];
 
-  comments: MapScanComment[];
+  comments: MapScanComment[]; // legacy
   commentsCount: number;
 
   userSnapshot?: MapScanUserSnapshot;
   rawSummary?: PlantScanSummary;
 
-  //  moderation (optional)
+  // moderation (optional)
   removed?: boolean;
   removedBy?: string;
   removedAt?: any;
   removeReason?: string;
 
-  //  admin helpers
+  // admin helpers
   createdDay?: string; // YYYY-MM-DD
 };
 
@@ -128,7 +127,7 @@ function dayKeyNow() {
 }
 
 /**
- *  Firestore DOES NOT allow `undefined` anywhere in an object.
+ * Firestore DOES NOT allow `undefined` anywhere in an object.
  * This removes undefined recursively (including in arrays).
  */
 function stripUndefined<T>(input: T): T {
@@ -153,14 +152,14 @@ function stripUndefined<T>(input: T): T {
   return input;
 }
 
-/**  Analytics doc refs (prevents invalid odd-segment doc paths) */
+/** Analytics doc refs (prevents invalid odd-segment doc paths) */
 function globalAnalyticsRef() {
   // analytics/global
   return doc(db, "analytics", "global");
 }
 
 function dailyAnalyticsRef(day: string) {
-  //  analytics/global/daily/{YYYY-MM-DD}
+  // analytics/global/daily/{YYYY-MM-DD}
   return doc(db, "analytics", "global", "daily", day);
 }
 
@@ -271,8 +270,45 @@ async function getLatestCommentUserSnapshot(
   return { uid, displayName, email, role, photoURL };
 }
 
+function toDayKeyFromPost(data: any): string | null {
+  if (typeof data?.createdDay === "string" && data.createdDay.length >= 10) {
+    return data.createdDay.slice(0, 10);
+  }
+  const ts = data?.createdAt;
+  if (ts && typeof ts.toDate === "function") {
+    const d = ts.toDate();
+    return d ? d.toISOString().slice(0, 10) : null;
+  }
+  if (typeof data?.createdAtLocal === "number") {
+    const d = new Date(data.createdAtLocal);
+    return isNaN(d.getTime()) ? null : d.toISOString().slice(0, 10);
+  }
+  return null;
+}
+
+/** Recompute lastMapPostAt so dashboard stays synced */
+async function recomputeLastMapPostAt() {
+  try {
+    const q = query(
+      collection(db, "map_scans"),
+      orderBy("createdAt", "desc"),
+      limit(1),
+    );
+    const snap = await getDocs(q);
+    const newest = snap.docs[0]?.data() as any | undefined;
+
+    const lastMapPostAt = newest?.createdAt ?? null;
+
+    const b = writeBatch(db);
+    b.set(globalAnalyticsRef(), { lastMapPostAt }, { merge: true });
+    await b.commit();
+  } catch (e) {
+    console.log("[recomputeLastMapPostAt] failed:", e);
+  }
+}
+
 /**
- *  SAVE POST + analytics + user counters (admin needs totals)
+ * SAVE POST + analytics + user counters (admin needs totals)
  */
 export async function saveMapScan(params: {
   uid: string;
@@ -322,12 +358,11 @@ export async function saveMapScan(params: {
   const postDocRef = doc(ref); // create id first
   const today = dayKeyNow();
 
-  //  Build payload, then strip undefined deeply
-  const rawPostPayload = {
+  // Build payload then strip undefined deeply
+  const rawPostPayload = stripUndefined({
     uid: params.uid,
     uniquePostKey,
     caption: params.caption,
-    createdAt: serverTimestamp(),
     createdDay: today,
 
     location: params.location,
@@ -348,18 +383,20 @@ export async function saveMapScan(params: {
     commentsCount: 0,
 
     userSnapshot,
-
-    // ⚠️ may contain undefined deep fields → must sanitize
     rawSummary: params.summary,
-
     removed: false,
-  };
+  });
 
-  const postPayload = stripUndefined(rawPostPayload);
+  // Add Firestore sentinels + ms timestamp AFTER sanitizing
+  const postPayload = {
+    ...rawPostPayload,
+    createdAt: serverTimestamp(),
+    createdAtLocal: Date.now(),
+  };
 
   batch.set(postDocRef, postPayload);
 
-  //  analytics counters for dashboard
+  // analytics counters for dashboard
   batch.set(
     globalAnalyticsRef(),
     {
@@ -369,7 +406,7 @@ export async function saveMapScan(params: {
     { merge: true },
   );
 
-  //  daily counters: analytics/global/daily/{YYYY-MM-DD}
+  // daily counters
   batch.set(
     dailyAnalyticsRef(today),
     {
@@ -379,7 +416,7 @@ export async function saveMapScan(params: {
     { merge: true },
   );
 
-  //  per-user counter for admin “user activity”
+  // per-user counter
   batch.set(
     doc(db, "users", params.uid),
     {
@@ -458,12 +495,11 @@ export async function addCommentToMapScan(params: {
     commentsCount: increment(1),
   });
 
-  //  1) get post owner uid
+  // notify post owner
   const postRef = doc(db, "map_scans", params.postId);
   const postSnap = await getDoc(postRef);
   const postOwnerUid = postSnap.exists() ? (postSnap.data() as any).uid : null;
 
-  //  2) only notify if not self
   if (postOwnerUid && postOwnerUid !== params.uid) {
     const name = safeUser.displayName ?? "Someone";
     await sendIndiePush({
@@ -475,7 +511,7 @@ export async function addCommentToMapScan(params: {
   }
 }
 
-/**  ADD REPLY (FIXED: exported) */
+/** ADD REPLY */
 export async function addReplyToComment(params: {
   postId: string;
   commentId: string;
@@ -492,7 +528,6 @@ export async function addReplyToComment(params: {
 
   const safeUser = await getLatestCommentUserSnapshot(params.uid);
 
-  // 1) add reply doc
   await addDoc(
     collection(
       db,
@@ -511,9 +546,6 @@ export async function addReplyToComment(params: {
     },
   );
 
-  // 2) increment BOTH:
-  //    - comment.repliesCount
-  //    - post.commentsCount (so it includes replies)
   const batch = writeBatch(db);
 
   batch.update(
@@ -555,7 +587,7 @@ export async function addReplyToComment(params: {
   }
 }
 
-/**  DELETE ONE REPLY (FIXED: exported) */
+/** DELETE ONE REPLY */
 export async function deleteReplyFromComment(params: {
   postId: string;
   commentId: string;
@@ -591,7 +623,7 @@ export async function deleteReplyFromComment(params: {
   await batch.commit();
 }
 
-/**  DELETE COMMENT (and all its replies) (FIXED: exported) */
+/** DELETE COMMENT (and all its replies) */
 export async function deleteCommentFromMapScan(params: {
   postId: string;
   commentId: string;
@@ -606,6 +638,7 @@ export async function deleteCommentFromMapScan(params: {
     "comments",
     params.commentId,
   );
+
   const repliesRef = collection(
     db,
     "map_scans",
@@ -620,13 +653,9 @@ export async function deleteCommentFromMapScan(params: {
 
   const batch = writeBatch(db);
 
-  // delete all replies
   repliesSnap.docs.forEach((r) => batch.delete(r.ref));
-
-  // delete comment
   batch.delete(commentRef);
 
-  // decrement post counter by (comment + replies)
   batch.update(doc(db, "map_scans", params.postId), {
     commentsCount: increment(-(1 + replyCount)),
   });
@@ -636,7 +665,7 @@ export async function deleteCommentFromMapScan(params: {
   return { ok: true as const, deletedReplies: replyCount };
 }
 
-/**  Admin-friendly: “remove harmful advice/spam” without hard delete */
+/** Admin-friendly: soft remove */
 export async function softRemoveComment(params: {
   postId: string;
   commentId: string;
@@ -680,7 +709,7 @@ export async function softRemoveReply(params: {
   );
 }
 
-//  Delete map scan by uniquePostKey (used by MyGardenScreen)
+// Delete map scan by uniquePostKey (used by MyGardenScreen)
 export async function deleteMapScanByUniquePostKey(params: {
   uid: string;
   uniquePostKey: string;
@@ -690,7 +719,6 @@ export async function deleteMapScanByUniquePostKey(params: {
 
   const ref = collection(db, "map_scans");
 
-  // Match BOTH uid + uniquePostKey (safest)
   const q = query(
     ref,
     where("uid", "==", params.uid),
@@ -701,13 +729,11 @@ export async function deleteMapScanByUniquePostKey(params: {
   const snap = await getDocs(q);
 
   if (snap.empty) {
-    // already deleted or not found
     return { ok: false as const, reason: "NOT_FOUND" as const };
   }
 
   const postId = snap.docs[0].id;
 
-  // deep delete post + comments + replies + decrement analytics
   await deleteMapScanDeep({
     postId,
     ownerUid: params.uid,
@@ -717,29 +743,40 @@ export async function deleteMapScanByUniquePostKey(params: {
 }
 
 /**
- *  Deep delete (client-side). Best in Next.js Admin API later.
+ * Deep delete:
+ * - deletes post
+ * - deletes all comments
+ * - deletes all replies
+ * - decrements analytics/global totalMapPosts
+ * - decrements analytics/global/daily/{day}.mapPosts
+ * - decrements users/{uid}.postCount
+ * - recomputes analytics/global.lastMapPostAt (sync dashboard)
  */
 export async function deleteMapScanDeep(params: {
   postId: string;
-  ownerUid: string; // post author uid
+  ownerUid?: string; // optional; we can discover from post doc
 }) {
+  if (!params.postId) throw new Error("Missing postId");
+
   const postRef = doc(db, "map_scans", params.postId);
 
   const postSnap = await getDoc(postRef);
-  const postData: any = postSnap.exists() ? postSnap.data() : null;
+  if (!postSnap.exists()) {
+    return { ok: false as const, reason: "POST_NOT_FOUND" as const };
+  }
 
-  const createdDay: string | null =
-    typeof postData?.createdDay === "string"
-      ? postData.createdDay
-      : (() => {
-          const ts = postData?.createdAt;
-          const d = typeof ts?.toDate === "function" ? ts.toDate() : null;
-          return d ? d.toISOString().slice(0, 10) : null;
-        })();
+  const postData: any = postSnap.data();
 
-  const commentsSnap = await getDocs(
-    collection(db, "map_scans", params.postId, "comments"),
-  );
+  const ownerUid =
+    typeof postData?.uid === "string"
+      ? postData.uid
+      : (params.ownerUid ?? null);
+
+  const createdDay = toDayKeyFromPost(postData);
+
+  // gather comments + replies
+  const commentsCol = collection(db, "map_scans", params.postId, "comments");
+  const commentsSnap = await getDocs(commentsCol);
 
   let batch = writeBatch(db);
   let opCount = 0;
@@ -747,16 +784,15 @@ export async function deleteMapScanDeep(params: {
   for (const c of commentsSnap.docs) {
     const commentId = c.id;
 
-    const repliesSnap = await getDocs(
-      collection(
-        db,
-        "map_scans",
-        params.postId,
-        "comments",
-        commentId,
-        "replies",
-      ),
+    const repliesCol = collection(
+      db,
+      "map_scans",
+      params.postId,
+      "comments",
+      commentId,
+      "replies",
     );
+    const repliesSnap = await getDocs(repliesCol);
 
     for (const r of repliesSnap.docs) {
       batch.delete(r.ref);
@@ -777,15 +813,17 @@ export async function deleteMapScanDeep(params: {
     }
   }
 
+  // delete the post
   batch.delete(postRef);
 
-  //  analytics counters
+  // analytics/global
   batch.set(
     globalAnalyticsRef(),
     { totalMapPosts: increment(-1) },
     { merge: true },
   );
 
+  // daily
   if (createdDay) {
     batch.set(
       dailyAnalyticsRef(createdDay),
@@ -794,15 +832,21 @@ export async function deleteMapScanDeep(params: {
     );
   }
 
-  //  per-user counter
-  batch.set(
-    doc(db, "users", params.ownerUid),
-    { postCount: increment(-1), updatedAt: serverTimestamp() },
-    { merge: true },
-  );
+  // per-user counter (only if we know ownerUid)
+  if (ownerUid) {
+    batch.set(
+      doc(db, "users", ownerUid),
+      { postCount: increment(-1), updatedAt: serverTimestamp() },
+      { merge: true },
+    );
+  }
 
   await batch.commit();
-  return { ok: true };
+
+  // keep dashboard synced
+  await recomputeLastMapPostAt();
+
+  return { ok: true as const, ownerUid, createdDay };
 }
 
 /** Toggle like */
@@ -822,14 +866,14 @@ export async function toggleLikeMapScan(params: {
     likes: alreadyLiked ? arrayRemove(params.uid) : arrayUnion(params.uid),
   });
 
-  //  notify only when user just liked
+  // notify only when user just liked
   const postOwnerUid = data.uid;
   if (!alreadyLiked && postOwnerUid && postOwnerUid !== params.uid) {
     const liker = await getLatestCommentUserSnapshot(params.uid);
     const name = liker.displayName ?? "Someone";
     await sendIndiePush({
       toUid: postOwnerUid,
-      title: "New like ❤️",
+      title: "New like 💚",
       message: `${name} liked your post.`,
       pushData: { type: "map_like", postId: params.postId },
     });
@@ -865,7 +909,6 @@ export async function toggleExpertValidate(params: {
     invalidatedByExpert: nextInvalidated,
   });
 
-  // 🔔 notify only when expert just VALIDATED (not when removed)
   const postOwnerUid = data.uid;
   const justValidated = !alreadyValidated;
 
@@ -915,7 +958,6 @@ export async function toggleExpertInvalidate(params: {
     expertValidatedBy: nextValidated,
   });
 
-  // 🔔 notify only when expert just INVALIDATED (not when removed)
   const postOwnerUid = data.uid;
   const justInvalidated = !alreadyInvalidated;
 
@@ -927,7 +969,7 @@ export async function toggleExpertInvalidate(params: {
 
     await sendIndiePush({
       toUid: postOwnerUid,
-      title: "Post invalidated ❌",
+      title: "Post invalidated 🚫",
       message: `${expertLabel} invalidated your post.`,
       pushData: { type: "map_expert_invalidated", postId: params.postId },
     });

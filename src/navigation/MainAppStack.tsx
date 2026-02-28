@@ -10,7 +10,6 @@ import { auth } from "../config/firebase";
 import ResultScreen from "../components/camera/ResultScreen";
 import ProfileScreen from "../screens/profile/ProfileScreen";
 import FlorinScreen from "../screens/chatbot/FlorinScreen";
-import PlantSearchResultsScreen from "../screens/home/PlantSearchResultsScreen";
 
 import HealthAssessmentResultScreen from "../components/health-assessment-components/HealthAssessmentResultScreen";
 import HealthAssessmentScanningScreen from "../components/health-assessment-components/HealthAssessmentScanningScreen";
@@ -20,6 +19,7 @@ import HealthAssessmentCameraScreen from "../screens/home/HealthAssessmentCamera
 
 //  ADD THIS
 import { ensureIndieRegistered } from "../notifications/nativeNotify";
+import NotAPlantScreen from "../screens/NotAPlantScreen";
 
 const Stack = createStackNavigator<AuthStackParamList>();
 
@@ -75,14 +75,10 @@ export default function MainAppStack() {
             name="HealthAssessmentResultScreen"
             component={HealthAssessmentResultScreen}
           />
-
+          <Stack.Screen name="NotAPlantScreen" component={NotAPlantScreen} />
           <Stack.Screen name="ResultScreen" component={ResultScreen} />
           <Stack.Screen name="ProfileScreen" component={ProfileScreen} />
           <Stack.Screen name="FlorinScreen" component={FlorinScreen} />
-          <Stack.Screen
-            name="PlantSearchResultsScreen"
-            component={PlantSearchResultsScreen}
-          />
         </>
       ) : (
         <Stack.Screen name="AuthStack" component={AuthStack} />

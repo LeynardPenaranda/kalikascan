@@ -293,7 +293,7 @@ const ResultScreen: FC = () => {
         summary: Plantsummary,
         location: scanLocation,
         caption: caption.trim(),
-        detailedAddress: addr, // ✅ NEW REQUIRED FIELD
+        detailedAddress: addr, //  NEW REQUIRED FIELD
       });
 
       setPosting(false);
@@ -365,7 +365,9 @@ const ResultScreen: FC = () => {
 
         {/* Scientific name + Copy */}
         <View style={styles.titleRow}>
-          <AppheaderText style={styles.title}>
+          <AppheaderText
+            style={[styles.title, { fontFamily: "Poppins-ExtraBoldItalic" }]}
+          >
             {plant?.name || "Unknown Plant"}
           </AppheaderText>
 
@@ -567,7 +569,7 @@ const ResultScreen: FC = () => {
         </TouchableOpacity>
       </View>
 
-      {/* ✅ Refactored Post Modal */}
+      {/* Post Modal */}
       <PostToMapModal
         visible={isPostModalOpen}
         onClose={closePostModal}
