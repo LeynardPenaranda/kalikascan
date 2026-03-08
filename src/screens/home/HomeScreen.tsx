@@ -848,7 +848,7 @@ const HomeScreen: FC = () => {
               data={recentScans}
               keyExtractor={(item) => item.id}
               showsHorizontalScrollIndicator={false}
-              contentContainerStyle={{ paddingHorizontal: s(16) }}
+              contentContainerStyle={{ paddingHorizontal: s(16)}}
               renderItem={renderRecent}
               extraData={refreshTick}
               ListEmptyComponent={
