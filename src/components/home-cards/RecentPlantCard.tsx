@@ -46,7 +46,10 @@ const RecentPlantCard: FC<Props> = ({ scan, onPress, styles }) => {
       </View>
 
       <View style={styles.hCardInfo}>
-        <Text numberOfLines={1} style={styles.hCardTitle}>
+        <Text
+          numberOfLines={1}
+          style={[styles.hCardTitle, { fontStyle: "italic" }]}
+        >
           {name}
         </Text>
 

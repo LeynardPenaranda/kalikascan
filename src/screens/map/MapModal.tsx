@@ -536,10 +536,14 @@ const MapModal: FC<Props> = ({ visible, onClose, selectedPost }) => {
                 )}
               </View>
 
-              {/* ✅ UPDATED */}
+              {/*  UPDATED */}
               <Text style={styles.subTitle}>Captured In: {capturedIn}</Text>
 
-              <Text style={styles.name}>{mainName}</Text>
+              <Text
+                style={[styles.name, { fontFamily: "Poppins-ExtraBoldItalic" }]}
+              >
+                {mainName}
+              </Text>
 
               {confidence && (
                 <View
