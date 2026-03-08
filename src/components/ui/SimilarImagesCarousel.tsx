@@ -37,8 +37,7 @@ const getSimilarityBadge = (sim?: number | null) => {
   const v = clamp01(sim);
   const percent = Math.round(v * 100);
 
-  // thresholds (adjust if you want)
-  if (v >= 0.75)
+  if (percent >= 70)
     return {
       percent,
       label: "High",
@@ -47,7 +46,7 @@ const getSimilarityBadge = (sim?: number | null) => {
       border: "#C8E6C9",
     };
 
-  if (v >= 0.55)
+  if (percent >= 40)
     return {
       percent,
       label: "Medium",
@@ -58,7 +57,7 @@ const getSimilarityBadge = (sim?: number | null) => {
 
   return {
     percent,
-    label: "Low ",
+    label: "Low",
     color: "#C62828",
     bg: "#FFEBEE",
     border: "#FFCDD2",

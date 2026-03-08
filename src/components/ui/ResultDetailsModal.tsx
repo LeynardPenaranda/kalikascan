@@ -89,7 +89,7 @@ const ResultDetailsModal: FC<Props> = ({ visible, onClose, scan }) => {
     const clamped = Math.max(0, Math.min(1, p));
     const percent = Math.round(clamped * 100);
 
-    if (clamped >= 0.85)
+    if (percent >= 70)
       return {
         value: clamped,
         percent,
@@ -99,7 +99,7 @@ const ResultDetailsModal: FC<Props> = ({ visible, onClose, scan }) => {
         border: "#C8E6C9",
       };
 
-    if (clamped >= 0.6)
+    if (percent >= 40)
       return {
         value: clamped,
         percent,

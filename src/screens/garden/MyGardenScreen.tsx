@@ -68,19 +68,21 @@ const getConfidence = (p?: number | null) => {
   const clamped = Math.max(0, Math.min(1, p));
   const percent = Math.round(clamped * 100);
 
-  if (clamped >= 0.85)
+  if (percent >= 70)
     return {
       value: clamped,
       percent,
+      label: "High",
       color: "#2E7D32",
       bg: "#E8F5E9",
       border: "#C8E6C9",
     };
 
-  if (clamped >= 0.6)
+  if (percent >= 40)
     return {
       value: clamped,
       percent,
+      label: "Medium",
       color: "#F9A825",
       bg: "#FFF8E1",
       border: "#FFECB3",
@@ -89,6 +91,7 @@ const getConfidence = (p?: number | null) => {
   return {
     value: clamped,
     percent,
+    label: "Low",
     color: "#C62828",
     bg: "#FFEBEE",
     border: "#FFCDD2",

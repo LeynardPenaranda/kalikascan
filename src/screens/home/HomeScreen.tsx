@@ -69,7 +69,7 @@ import {
   type HealthAssessmentDoc,
 } from "../../api/fetch-firebase-docs/healthAssessmentScans";
 
-// ✅ autocomplete + KB modal
+// autocomplete + KB modal
 import {
   searchPlantIdByName,
   type PlantIdNameSearchEntity,
@@ -98,7 +98,7 @@ const getConfidence = (p?: number | null) => {
   const clamped = Math.max(0, Math.min(1, p));
   const percent = Math.round(clamped * 100);
 
-  if (clamped >= 0.85)
+  if (percent >= 70)
     return {
       value: clamped,
       percent,
@@ -108,7 +108,7 @@ const getConfidence = (p?: number | null) => {
       border: "#C8E6C9",
     };
 
-  if (clamped >= 0.6)
+  if (percent >= 40)
     return {
       value: clamped,
       percent,
@@ -205,13 +205,13 @@ const HomeScreen: FC = () => {
   const [search, setSearch] = useState("");
   const inputRef = useRef<TextInput>(null);
 
-  // ✅ autocomplete state
+  // autocomplete state
   const [showSuggest, setShowSuggest] = useState(false);
   const [suggestLoading, setSuggestLoading] = useState(false);
   const [suggestions, setSuggestions] = useState<PlantIdNameSearchEntity[]>([]);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // ✅ KB modal state (tap suggestion row)
+  // KB modal state (tap suggestion row)
   const [kbOpen, setKbOpen] = useState(false);
   const [kbLoading, setKbLoading] = useState(false);
   const [kbError, setKbError] = useState<string | null>(null);
@@ -230,7 +230,7 @@ const HomeScreen: FC = () => {
     setShowSuggest(false);
   }, []);
 
-  // ✅ Keyboard behavior fix:
+  // Keyboard behavior fix:
   // - DO NOT blur on keyboard hide (this often causes "can't open keyboard again")
   // - Just keep suggestions state clean if empty
   useEffect(() => {
@@ -244,7 +244,7 @@ const HomeScreen: FC = () => {
     return () => sub.remove();
   }, [search]);
 
-  // ✅ Debounced live suggestions
+  // Debounced live suggestions
   useEffect(() => {
     const q = search.trim();
 
@@ -475,7 +475,7 @@ const HomeScreen: FC = () => {
 
   const firstName = displayName?.trim().split(/\s+/)[0];
 
-  // ✅ NO REDIRECT NOW
+  // NO REDIRECT NOW
   const triggerSearch = useCallback(() => {
     if (search.trim().length === 0) {
       inputRef.current?.focus();
@@ -645,7 +645,7 @@ const HomeScreen: FC = () => {
             />
           </View>
 
-          {/* ✅ Suggestions dropdown (scrollable + above everything) */}
+          {/* Suggestions dropdown (scrollable + above everything) */}
           {showSuggest && (
             <View style={styles.suggestPanel}>
               {suggestLoading ? (
@@ -861,7 +861,7 @@ const HomeScreen: FC = () => {
             />
           )}
 
-          {/* ✅ DO NOT TOUCH BELOW */}
+          {/* DO NOT TOUCH BELOW */}
           <FlorinCard onPressChat={goChatbotTab} styles={styles} />
 
           <NearbyCard
@@ -927,7 +927,7 @@ const styles = StyleSheet.create({
     paddingVertical: vs(14),
   },
 
-  // ✅ this closes suggestions when tapping outside
+  // this closes suggestions when tapping outside
   backdrop: {
     position: "absolute",
     top: vs(110), // start below header
@@ -966,7 +966,7 @@ const styles = StyleSheet.create({
     margin: 0,
   },
 
-  // ✅ dropdown panel (higher than backdrop)
+  // dropdown panel (higher than backdrop)
   suggestPanel: {
     marginTop: vs(8),
     backgroundColor: "white",

@@ -206,7 +206,7 @@ const MapScreen: FC = () => {
               latitude: Number(post.location.latitude),
               longitude: Number(post.location.longitude),
             }}
-            pinColor={"green"}
+            pinColor={"#569033"}
             title={post.plant?.scientificName ?? "Unknown"}
             description={post.caption ?? ""}
             onPress={() => {
