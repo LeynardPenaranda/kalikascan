@@ -20,10 +20,10 @@ export default function LocationPickerModal({
 }: Props) {
   const [picked, setPicked] = useState<LatLng | null>(null);
 
-  // ✅ CONTROLLED REGION (this will update when props change)
+  // CONTROLLED REGION (this will update when props change)
   const [region, setRegion] = useState<Region>(initialRegion);
 
-  // ✅ whenever modal opens (or initialRegion changes), reset region + marker
+  // whenever modal opens (or initialRegion changes), reset region + marker
   useEffect(() => {
     if (!visible) return;
 
@@ -41,7 +41,7 @@ export default function LocationPickerModal({
 
     setPicked({ latitude, longitude });
 
-    // ✅ keep map centered where the user tapped
+    // keep map centered where the user tapped
     setRegion((prev) => ({
       ...prev,
       latitude,
@@ -66,10 +66,10 @@ export default function LocationPickerModal({
           <View style={styles.mapWrap}>
             <MapView
               style={StyleSheet.absoluteFill}
-              region={region} // ✅ controlled
+              region={region} // controlled
               onRegionChangeComplete={setRegion}
               onPress={handlePress}
-              // ✅ Force remount if you want to be extra sure (optional)
+              // Force remount if you want to be extra sure (optional)
               key={`${visible}-${initialRegion.latitude}-${initialRegion.longitude}`}
             >
               {picked && <Marker coordinate={picked} />}

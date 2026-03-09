@@ -39,7 +39,7 @@ const HealthAssessmentScanningScreen: FC = () => {
   const navigation = useNavigation<any>();
   const route = useRoute<HealthScanRoute>();
 
-  // ✅ SAFELY read params (route.params can be undefined)
+  // SAFELY read params (route.params can be undefined)
   const params = route.params as
     | {
         imagesUri: string[];
@@ -75,7 +75,7 @@ const HealthAssessmentScanningScreen: FC = () => {
     const start = async () => {
       if (startedRef.current) return;
 
-      // ✅ if params missing, don't run
+      // if params missing, don't run
       if (!params) return;
 
       if (!uid) return;
@@ -104,7 +104,7 @@ const HealthAssessmentScanningScreen: FC = () => {
     if (navigatedRef.current) return;
 
     if (status === "succeeded" && lastHealthScan?.runId === myRunId) {
-      // ✅ read from summary + full response safely
+      // read from summary + full response safely
       const isPlantBinary =
         lastHealthScan.response?.result?.is_plant?.binary ?? null;
       const isPlantProb01 = lastHealthScan.isPlantProbability;
@@ -138,7 +138,7 @@ const HealthAssessmentScanningScreen: FC = () => {
     return msg.length ? msg : "Something went wrong. Please try again.";
   }, [status, error]);
 
-  // ✅ if you reached this screen without params, show a friendly fallback instead of crashing
+  // if you reached this screen without params, show a friendly fallback instead of crashing
   if (!params) {
     return (
       <View style={styles.container}>

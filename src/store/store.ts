@@ -43,7 +43,7 @@ const persistedReducer = persistReducer(persistConfig, rootReducer);
 
 // Create store
 export const store = configureStore({
-  reducer: persistedReducer, // ✅ pass the persisted root reducer here
+  reducer: persistedReducer, //  pass the persisted root reducer here
   middleware: (getDefaultMiddleware) =>
     getDefaultMiddleware({
       serializableCheck: {

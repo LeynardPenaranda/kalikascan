@@ -1,4 +1,3 @@
-// components/aichatbot-components/ResponseMessage.tsx
 import React, { FC, memo, useEffect, useMemo, useRef } from "react";
 import { StyleSheet, View, Text, Image, Animated } from "react-native";
 import { s, vs } from "react-native-size-matters";

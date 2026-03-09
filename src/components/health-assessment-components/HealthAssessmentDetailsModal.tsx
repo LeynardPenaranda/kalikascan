@@ -1,4 +1,3 @@
-// components/ui/HealthAssessmentDetailsModal.tsx
 import React, { FC, useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,

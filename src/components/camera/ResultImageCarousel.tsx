@@ -40,7 +40,7 @@ const ResultImageCarousel: FC<Props> = ({ images }) => {
   };
 
   const renderItem: ListRenderItem<string> = ({ item, index }) => (
-    // ✅ IMPORTANT: item container MUST be width: screenWidth
+    // IMPORTANT: item container MUST be width: screenWidth
     <View style={{ width }}>
       <TouchableOpacity
         activeOpacity={0.9}
@@ -48,7 +48,7 @@ const ResultImageCarousel: FC<Props> = ({ images }) => {
           setModalIndex(index);
           setIsModalVisible(true);
         }}
-        style={{ width }} // ✅ also force touchable width
+        style={{ width }} // also force touchable width
       >
         <Image
           source={item ? { uri: item } : undefined}
@@ -81,15 +81,15 @@ const ResultImageCarousel: FC<Props> = ({ images }) => {
         data={images}
         horizontal
         pagingEnabled
-        snapToInterval={width} // ✅ consistent snap
-        decelerationRate="fast" // ✅ consistent snap
+        snapToInterval={width} // consistent snap
+        decelerationRate="fast" // consistent snap
         bounces={false}
         keyExtractor={(_, index) => String(index)}
         renderItem={renderItem}
         onScroll={handleScroll}
         showsHorizontalScrollIndicator={false}
         scrollEventThrottle={16}
-        // ✅ makes paging calculations stable
+        // makes paging calculations stable
         getItemLayout={(_, index) => ({
           length: width,
           offset: width * index,
