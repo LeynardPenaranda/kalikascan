@@ -1,6 +1,6 @@
 import { auth } from "../config/firebase";
 
-const BASE_URL = process.env.EXPO_PUBLIC_API_BASE_URL; // e.g. https://your-vercel-domain.com
+const BASE_URL = process.env.EXPO_PUBLIC_API_BASE_URL;
 
 export async function sendIndiePush(params: {
   toUid: string;

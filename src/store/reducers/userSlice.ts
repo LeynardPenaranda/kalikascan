@@ -20,7 +20,7 @@ const initialState: UserState = {
   role: null,
 };
 
-// ✅ helper so single-field updates also persist
+//  helper so single-field updates also persist
 async function persistUserData(partial: Partial<UserState>) {
   try {
     const raw = await AsyncStorage.getItem("userData");

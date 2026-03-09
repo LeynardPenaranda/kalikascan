@@ -1,4 +1,3 @@
-// ResultDetailsModal.tsx
 import React, { FC, useEffect, useMemo, useState } from "react";
 import {
   StyleSheet,
@@ -53,6 +52,26 @@ function normalizeProbability(raw: any): number | null {
   return Math.max(0, Math.min(1, normalized));
 }
 
+/**
+ * Detect if a scan is not a plant.
+ * Matches the same behavior used in ScanningScreen.
+ */
+function isNotPlantScan(scan: any): boolean {
+  const binary =
+    scan?.isPlant?.binary ??
+    scan?.response?.result?.is_plant?.binary ??
+    scan?.result?.is_plant?.binary ??
+    null;
+
+  const prob =
+    normalizeProbability(scan?.isPlant?.probability) ??
+    normalizeProbability(scan?.response?.result?.is_plant?.probability) ??
+    normalizeProbability(scan?.result?.is_plant?.probability) ??
+    normalizeProbability(scan?.probability);
+
+  return binary === false || (typeof prob === "number" && prob < 0.1);
+}
+
 const ResultDetailsModal: FC<Props> = ({ visible, onClose, scan }) => {
   const { showAlert } = useAlert();
 
@@ -67,7 +86,7 @@ const ResultDetailsModal: FC<Props> = ({ visible, onClose, scan }) => {
   const [isPostModalOpen, setIsPostModalOpen] = useState(false);
   const [caption, setCaption] = useState("");
 
-  // NEW: required address
+  // required address
   const [detailedAddress, setDetailedAddress] = useState("");
 
   useEffect(() => {
@@ -119,14 +138,28 @@ const ResultDetailsModal: FC<Props> = ({ visible, onClose, scan }) => {
     };
   };
 
+  const notPlant = useMemo(() => isNotPlantScan(scan), [scan]);
+
   const topProbability = useMemo(() => {
+    if (!scan) return null;
+
     const fromTopSuggestion = normalizeProbability(plant?.probability);
     const fromIsPlant = normalizeProbability(
       (scan as any)?.isPlant?.probability,
     );
+    const fromApiIsPlant = normalizeProbability(
+      (scan as any)?.response?.result?.is_plant?.probability,
+    );
     const fromRoot = normalizeProbability((scan as any)?.probability);
-    return fromTopSuggestion ?? fromIsPlant ?? fromRoot ?? null;
-  }, [plant?.probability, scan]);
+
+    return notPlant
+      ? (fromIsPlant ?? fromApiIsPlant ?? fromRoot ?? null)
+      : (fromTopSuggestion ??
+          fromIsPlant ??
+          fromApiIsPlant ??
+          fromRoot ??
+          null);
+  }, [plant?.probability, scan, notPlant]);
 
   const confidence = useMemo(
     () => getConfidence(topProbability),
@@ -137,11 +170,17 @@ const ResultDetailsModal: FC<Props> = ({ visible, onClose, scan }) => {
     if (!confidence) return null;
     if (confidence.label !== "Low") return null;
 
+    if (notPlant) {
+      return "This scan has very low plant confidence. The image likely does not contain a plant. Try scanning a clearer plant photo with visible leaves, stem, bark, or full shape.";
+    }
+
     return "Low confidence. Try scanning again with better lighting and multiple angles (leaves, bark, full shape). If you think it still looks correct, you can post it to the map so experts can validate it.";
-  }, [confidence]);
+  }, [confidence, notPlant]);
 
   // watering range
   const wateringRange = useMemo(() => {
+    if (notPlant) return null;
+
     const root = (scan as any)?.watering;
     const top = (plant as any)?.watering;
 
@@ -161,7 +200,7 @@ const ResultDetailsModal: FC<Props> = ({ visible, onClose, scan }) => {
 
     if (min === null && max === null) return null;
     return { min, max };
-  }, [scan, plant]);
+  }, [scan, plant, notPlant]);
 
   // check if already posted
   useEffect(() => {
@@ -169,7 +208,7 @@ const ResultDetailsModal: FC<Props> = ({ visible, onClose, scan }) => {
 
     const run = async () => {
       const uid = auth.currentUser?.uid;
-      if (!uid || !scan) {
+      if (!uid || !scan || notPlant) {
         if (alive) setHasPosted(false);
         return;
       }
@@ -195,20 +234,29 @@ const ResultDetailsModal: FC<Props> = ({ visible, onClose, scan }) => {
       }
     };
 
-    if (visible && scan) run();
+    if (visible && scan && !notPlant) run();
 
     return () => {
       alive = false;
     };
-  }, [scan, visible]);
+  }, [scan, visible, notPlant]);
 
   if (!scan) return null;
 
   const scanLocation = (scan as any)?.location;
-  const isPostDisabled = posting || hasPosted || checkingPosted;
+  const isPostDisabled = posting || hasPosted || checkingPosted || notPlant;
 
   const openPostModal = () => {
-    if (isPostDisabled) return;
+    if (isPostDisabled) {
+      if (notPlant) {
+        showAlert({
+          type: "warning",
+          message: "Cannot post",
+          description: "This scan is not recognized as a plant.",
+        });
+      }
+      return;
+    }
     setIsPostModalOpen(true);
   };
 
@@ -222,6 +270,15 @@ const ResultDetailsModal: FC<Props> = ({ visible, onClose, scan }) => {
   };
 
   const handleCopyScientificName = async () => {
+    if (notPlant) {
+      showAlert({
+        type: "warning",
+        message: "Nothing to copy",
+        description: "This scan is not recognized as a plant.",
+      });
+      return;
+    }
+
     const text = plant?.name?.trim();
     if (!text) {
       showAlert({
@@ -358,25 +415,29 @@ const ResultDetailsModal: FC<Props> = ({ visible, onClose, scan }) => {
               <ResultImageCarousel images={images} />
             </View>
 
-            {/* Scientific name + Copy */}
+            {/* Title + Copy */}
             <View style={styles.titleRow}>
               <AppheaderText
                 style={[
                   styles.title,
-                  { fontFamily: "Poppins-ExtraBoldItalic" },
+                  notPlant
+                    ? styles.titleNotPlant
+                    : { fontFamily: "Poppins-ExtraBoldItalic" },
                 ]}
               >
-                {plant?.name || "Unknown Plant"}
+                {notPlant ? "Not a Plant" : plant?.name || "Unknown Plant"}
               </AppheaderText>
 
-              <TouchableOpacity
-                style={styles.copyBtn}
-                onPress={handleCopyScientificName}
-                activeOpacity={0.8}
-              >
-                <Ionicons name="copy-outline" size={18} color="white" />
-                <Text style={styles.copyBtnText}>Copy</Text>
-              </TouchableOpacity>
+              {!notPlant && (
+                <TouchableOpacity
+                  style={styles.copyBtn}
+                  onPress={handleCopyScientificName}
+                  activeOpacity={0.8}
+                >
+                  <Ionicons name="copy-outline" size={18} color="white" />
+                  <Text style={styles.copyBtnText}>Copy</Text>
+                </TouchableOpacity>
+              )}
             </View>
 
             {/* Confidence + Watering */}
@@ -398,7 +459,9 @@ const ResultDetailsModal: FC<Props> = ({ visible, onClose, scan }) => {
                         { color: confidence.color },
                       ]}
                     >
-                      Confidence: {confidence.label}
+                      {notPlant
+                        ? "Plant Confidence"
+                        : "Confidence: " + confidence.label}
                     </Text>
                     <View style={styles.confidenceDivider} />
                     <Text
@@ -412,7 +475,7 @@ const ResultDetailsModal: FC<Props> = ({ visible, onClose, scan }) => {
                   </View>
                 )}
 
-                {wateringRange && (
+                {wateringRange && !notPlant && (
                   <View style={styles.waterPill}>
                     <Ionicons name="water-outline" size={16} color="#0f5132" />
                     <Text style={styles.waterText}>
@@ -430,6 +493,21 @@ const ResultDetailsModal: FC<Props> = ({ visible, onClose, scan }) => {
               </View>
             )}
 
+            {notPlant && (
+              <View style={styles.notPlantBox}>
+                <Ionicons
+                  name="alert-circle-outline"
+                  size={20}
+                  color="#C62828"
+                />
+                <Text style={styles.notPlantText}>
+                  This scanned image does not appear to be a plant. Please try
+                  again using a clearer plant photo with visible leaves, stem,
+                  bark, or the whole plant.
+                </Text>
+              </View>
+            )}
+
             {lowConfidenceMessage && (
               <View style={styles.lowConfidenceBox}>
                 <Ionicons
@@ -443,99 +521,118 @@ const ResultDetailsModal: FC<Props> = ({ visible, onClose, scan }) => {
               </View>
             )}
 
-            {/* Common Names */}
-            <AppText style={styles.sectionLabel}>Common Names</AppText>
-            <View style={styles.pillsWrap}>
-              {(plant?.common_names ?? []).length > 0 ? (
-                (plant?.common_names ?? []).map((name, idx) => (
-                  <View key={idx} style={styles.pill}>
-                    <AppText style={styles.pillText}>{name}</AppText>
-                  </View>
-                ))
-              ) : (
-                <View style={styles.inlineBox}>
-                  <AppText style={styles.inlineText}>
-                    No common names available.
+            {!notPlant ? (
+              <>
+                {/* Common Names */}
+                <AppText style={styles.sectionLabel}>Common Names</AppText>
+                <View style={styles.pillsWrap}>
+                  {(plant?.common_names ?? []).length > 0 ? (
+                    (plant?.common_names ?? []).map((name, idx) => (
+                      <View key={idx} style={styles.pill}>
+                        <AppText style={styles.pillText}>{name}</AppText>
+                      </View>
+                    ))
+                  ) : (
+                    <View style={styles.inlineBox}>
+                      <AppText style={styles.inlineText}>
+                        No common names available.
+                      </AppText>
+                    </View>
+                  )}
+                </View>
+
+                {/* About */}
+                <AppText style={styles.sectionLabel}>About</AppText>
+                <View style={styles.grayBox}>
+                  <AppText style={{ textAlign: "justify" }}>
+                    {plant?.description ?? "N/A"}
                   </AppText>
                 </View>
-              )}
-            </View>
 
-            {/* About */}
-            <AppText style={styles.sectionLabel}>About</AppText>
-            <View style={styles.grayBox}>
-              <AppText style={{ textAlign: "justify" }}>
-                {plant?.description ?? "N/A"}
-              </AppText>
-            </View>
+                {/* Similar Images */}
+                <AppText style={styles.sectionLabel}>Similar Images</AppText>
+                <SimilarImagesCarousel
+                  items={
+                    plant?.similar_images?.map((img) => ({
+                      url: img.url,
+                      similarity: img.similarity,
+                      citation: img.citation,
+                      license_name: img.license_name,
+                    })) || []
+                  }
+                />
 
-            {/* Similar Images */}
-            <AppText style={styles.sectionLabel}>Similar Images</AppText>
-            <SimilarImagesCarousel
-              items={
-                plant?.similar_images?.map((img) => ({
-                  url: img.url,
-                  similarity: img.similarity,
-                  citation: img.citation,
-                  license_name: img.license_name,
-                })) || []
-              }
-            />
-
-            {/* Common Uses */}
-            <AppText style={styles.sectionLabel}>Common Uses</AppText>
-            <View style={styles.grayBox}>
-              <AppText style={{ textAlign: "justify" }}>
-                {plant?.common_uses ?? "N/A"}
-              </AppText>
-            </View>
-
-            {/* Taxonomy */}
-            <AppText style={styles.sectionLabel}>Taxonomy</AppText>
-            <View style={styles.taxBox}>
-              {Object.entries(plant?.taxonomy || {}).length === 0 ? (
-                <View style={styles.inlineBox}>
-                  <AppText style={styles.inlineText}>
-                    No taxonomy available.
+                {/* Common Uses */}
+                <AppText style={styles.sectionLabel}>Common Uses</AppText>
+                <View style={styles.grayBox}>
+                  <AppText style={{ textAlign: "justify" }}>
+                    {plant?.common_uses ?? "N/A"}
                   </AppText>
                 </View>
-              ) : (
-                Object.entries(plant?.taxonomy || {}).map(([key, value]) => (
-                  <View key={key} style={styles.taxRow}>
-                    <AppText style={styles.dot}>•</AppText>
-                    <AppText style={styles.taxKey}>
-                      {key.charAt(0).toUpperCase() + key.slice(1)}:
-                    </AppText>
-                    <AppText style={styles.taxValue}>{String(value)}</AppText>
-                  </View>
-                ))
-              )}
-            </View>
 
-            {/* Dropdowns */}
-            <View style={{ alignItems: "center" }}>
-              <Dropdown
-                header="Toxicity"
-                description={plant?.toxicity ?? "N/A"}
-              />
-              <Dropdown
-                header="Best Light Condition"
-                description={plant?.best_light_condition ?? "N/A"}
-              />
-              <Dropdown
-                header="Best Soil Type"
-                description={plant?.best_soil_type ?? "N/A"}
-              />
-              <Dropdown
-                header="Best watering"
-                description={plant?.best_watering ?? "N/A"}
-              />
-            </View>
+                {/* Taxonomy */}
+                <AppText style={styles.sectionLabel}>Taxonomy</AppText>
+                <View style={styles.taxBox}>
+                  {Object.entries(plant?.taxonomy || {}).length === 0 ? (
+                    <View style={styles.inlineBox}>
+                      <AppText style={styles.inlineText}>
+                        No taxonomy available.
+                      </AppText>
+                    </View>
+                  ) : (
+                    Object.entries(plant?.taxonomy || {}).map(
+                      ([key, value]) => (
+                        <View key={key} style={styles.taxRow}>
+                          <AppText style={styles.dot}>•</AppText>
+                          <AppText style={styles.taxKey}>
+                            {key.charAt(0).toUpperCase() + key.slice(1)}:
+                          </AppText>
+                          <AppText style={styles.taxValue}>
+                            {String(value)}
+                          </AppText>
+                        </View>
+                      ),
+                    )
+                  )}
+                </View>
 
-            {/* Synonyms */}
-            <View style={{ marginTop: s(10), alignItems: "center" }}>
-              <SynonymsSection synonyms={plant?.synonyms} />
-            </View>
+                {/* Dropdowns */}
+                <View style={{ alignItems: "center" }}>
+                  <Dropdown
+                    header="Toxicity"
+                    description={plant?.toxicity ?? "N/A"}
+                  />
+                  <Dropdown
+                    header="Best Light Condition"
+                    description={plant?.best_light_condition ?? "N/A"}
+                  />
+                  <Dropdown
+                    header="Best Soil Type"
+                    description={plant?.best_soil_type ?? "N/A"}
+                  />
+                  <Dropdown
+                    header="Best watering"
+                    description={plant?.best_watering ?? "N/A"}
+                  />
+                </View>
+
+                {/* Synonyms */}
+                <View style={{ marginTop: s(10), alignItems: "center" }}>
+                  <SynonymsSection synonyms={plant?.synonyms} />
+                </View>
+              </>
+            ) : (
+              <>
+                <AppText style={styles.sectionLabel}>Result</AppText>
+                <View style={styles.grayBox}>
+                  <AppText style={{ textAlign: "justify" }}>
+                    We could not identify this scan as a plant. To improve the
+                    result, retake the photo with better lighting, less blur,
+                    and make sure the plant is the main subject in the image.
+                  </AppText>
+                </View>
+              </>
+            )}
 
             <View style={{ height: vs(80) }} />
           </ScrollView>
@@ -547,11 +644,20 @@ const ResultDetailsModal: FC<Props> = ({ visible, onClose, scan }) => {
             </TouchableOpacity>
 
             <TouchableOpacity
-              style={[styles.postBtn, isPostDisabled && styles.postBtnDisabled]}
+              style={[
+                styles.postBtn,
+                isPostDisabled && styles.postBtnDisabled,
+                notPlant && styles.postBtnNotPlant,
+              ]}
               onPress={openPostModal}
               disabled={isPostDisabled}
             >
-              {checkingPosted ? (
+              {notPlant ? (
+                <>
+                  <Ionicons name="ban-outline" size={18} color="white" />
+                  <Text style={styles.postBtnText}>Not a Plant</Text>
+                </>
+              ) : checkingPosted ? (
                 <>
                   <ActivityIndicator color="white" />
                   <Text style={styles.postBtnText}>Checking...</Text>
@@ -570,7 +676,6 @@ const ResultDetailsModal: FC<Props> = ({ visible, onClose, scan }) => {
             </TouchableOpacity>
           </View>
 
-          {/* NEW: Post modal component */}
           <PostToMapModal
             visible={isPostModalOpen}
             onClose={closePostModal}
@@ -637,6 +742,14 @@ const styles = StyleSheet.create({
     gap: s(10),
   },
   title: { textAlign: "center", fontSize: s(26), flexShrink: 1 },
+  titleNotPlant: {
+    textAlign: "center",
+    fontSize: s(24),
+    flexShrink: 1,
+    fontFamily: "Poppins-Bold",
+    color: "#C62828",
+  },
+
   copyBtn: {
     flexDirection: "row",
     alignItems: "center",
@@ -682,6 +795,27 @@ const styles = StyleSheet.create({
     borderRadius: 999,
   },
   waterText: { color: "#0f5132", fontFamily: "Poppins-Bold", fontSize: s(12) },
+
+  notPlantBox: {
+    marginTop: s(10),
+    marginHorizontal: s(10),
+    backgroundColor: "#FFEBEE",
+    borderWidth: 1,
+    borderColor: "#FFCDD2",
+    borderRadius: 12,
+    paddingVertical: vs(12),
+    paddingHorizontal: s(10),
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: 8,
+  },
+  notPlantText: {
+    flex: 1,
+    color: "#C62828",
+    fontFamily: "Poppins-Medium",
+    fontSize: s(12),
+    lineHeight: 18,
+  },
 
   lowConfidenceBox: {
     marginTop: s(10),
@@ -802,5 +936,8 @@ const styles = StyleSheet.create({
     elevation: 3,
   },
   postBtnDisabled: { opacity: 0.6 },
+  postBtnNotPlant: {
+    backgroundColor: "#9E9E9E",
+  },
   postBtnText: { color: "white", fontFamily: "Poppins-Bold", fontSize: s(14) },
 });

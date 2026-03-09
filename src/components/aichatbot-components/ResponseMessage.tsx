@@ -12,7 +12,7 @@ interface Props {
   animateTyping?: boolean;
 }
 
-// ✅ same readability rules as FlorinScreen
+// same readability rules as FlorinScreen
 function formatReadable(text: string) {
   let t = String(text ?? "");
 
@@ -42,7 +42,7 @@ function formatReadable(text: string) {
     t = t.split(a).join(safe);
   });
 
-  // ✅ add spacing after sentences (blank line) ONLY for '.' and '!'
+  // add spacing after sentences (blank line) ONLY for '.' and '!'
   t = t.replace(/([.!])\s+(?=[A-Z0-9])/g, "$1\n\n");
 
   abbreviations.forEach((a) => {
@@ -53,7 +53,7 @@ function formatReadable(text: string) {
   return t.trim();
 }
 
-// ✅ remove final trailing question mark only if it ends the whole message
+// remove final trailing question mark only if it ends the whole message
 function removeEndingQuestionMark(text: string) {
   return String(text ?? "").replace(/\?\s*$/, "");
 }

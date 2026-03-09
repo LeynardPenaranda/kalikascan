@@ -33,7 +33,7 @@ function isIndexError(e: any) {
   );
 }
 
-/** ✅ Update the author snapshot in POSTS (map_scans docs) */
+/**  Update the author snapshot in POSTS (map_scans docs) */
 export async function propagateUserSnapshotToMapScans(params: {
   uid: string;
   username: string;
@@ -74,8 +74,8 @@ export async function propagateUserSnapshotToMapScans(params: {
 }
 
 /**
- * ✅ Primary: uses collectionGroup (needs index)
- * ✅ Fallback: if missing index, scans recent posts and updates subcollections (NO index needed)
+ *  Primary: uses collectionGroup (needs index)
+ *  Fallback: if missing index, scans recent posts and updates subcollections (NO index needed)
  */
 export async function propagateUserSnapshotToMapScanComments(params: {
   uid: string;

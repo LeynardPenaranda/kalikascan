@@ -89,6 +89,22 @@ function normalizeProbability(raw: any): number | null {
   return Math.max(0, Math.min(1, normalized));
 }
 
+function isNotPlantScan(scan: any): boolean {
+  const binary =
+    scan?.isPlant?.binary ??
+    scan?.response?.result?.is_plant?.binary ??
+    scan?.result?.is_plant?.binary ??
+    null;
+
+  const prob =
+    normalizeProbability(scan?.isPlant?.probability) ??
+    normalizeProbability(scan?.response?.result?.is_plant?.probability) ??
+    normalizeProbability(scan?.result?.is_plant?.probability) ??
+    normalizeProbability(scan?.probability);
+
+  return binary === false || (typeof prob === "number" && prob < 0.1);
+}
+
 /**
  * SAME thresholds + colors (consistent badge)
  */
@@ -194,7 +210,6 @@ const HomeScreen: FC = () => {
     (state: RootState) => state.userSlice,
   );
 
-  //  Loader gate
   const [waitingForUser, setWaitingForUser] = useState(true);
 
   useEffect(() => {
@@ -205,13 +220,11 @@ const HomeScreen: FC = () => {
   const [search, setSearch] = useState("");
   const inputRef = useRef<TextInput>(null);
 
-  // autocomplete state
   const [showSuggest, setShowSuggest] = useState(false);
   const [suggestLoading, setSuggestLoading] = useState(false);
   const [suggestions, setSuggestions] = useState<PlantIdNameSearchEntity[]>([]);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // KB modal state (tap suggestion row)
   const [kbOpen, setKbOpen] = useState(false);
   const [kbLoading, setKbLoading] = useState(false);
   const [kbError, setKbError] = useState<string | null>(null);
@@ -230,9 +243,6 @@ const HomeScreen: FC = () => {
     setShowSuggest(false);
   }, []);
 
-  // Keyboard behavior fix:
-  // - DO NOT blur on keyboard hide (this often causes "can't open keyboard again")
-  // - Just keep suggestions state clean if empty
   useEffect(() => {
     const sub = Keyboard.addListener("keyboardDidHide", () => {
       if (search.trim().length === 0) {
@@ -244,7 +254,6 @@ const HomeScreen: FC = () => {
     return () => sub.remove();
   }, [search]);
 
-  // Debounced live suggestions
   useEffect(() => {
     const q = search.trim();
 
@@ -308,9 +317,6 @@ const HomeScreen: FC = () => {
     [closeSuggest],
   );
 
-  // ---------------------------
-  // MODALS
-  // ---------------------------
   const [selectedScan, setSelectedScan] = useState<PlantScanHome | null>(null);
   const [detailsOpen, setDetailsOpen] = useState(false);
 
@@ -318,16 +324,11 @@ const HomeScreen: FC = () => {
     useState<HealthAssessmentDoc | null>(null);
   const [healthDetailsOpen, setHealthDetailsOpen] = useState(false);
 
-  // greeting + subtitle
   const greeting = useMemo(() => getGreetingNow(), []);
   const headerSubtitle = useMemo(() => getHeaderSubtitleNow(), []);
 
-  // location
   const { latitude, longitude } = useLocation();
 
-  // ---------------------------
-  // REFRESH "NUDGE"
-  // ---------------------------
   const [refreshTick, setRefreshTick] = useState(0);
 
   const { scans: recentScans, loading: loadingScans } = useRecentPlantScans(
@@ -348,9 +349,6 @@ const HomeScreen: FC = () => {
     [recentScans],
   );
 
-  // ---------------------------
-  // HEALTH ASSESSMENTS
-  // ---------------------------
   const [healthScans, setHealthScans] = useState<HealthAssessmentDoc[]>([]);
   const [loadingHealth, setLoadingHealth] = useState(true);
 
@@ -386,9 +384,6 @@ const HomeScreen: FC = () => {
     [uid, loadHealth],
   );
 
-  // ---------------------------
-  // AUTO REFRESH TRIGGERS
-  // ---------------------------
   useEffect(() => {
     if (!uid) return;
     setWaitingForUser(false);
@@ -409,9 +404,6 @@ const HomeScreen: FC = () => {
     return () => sub.remove();
   }, [refreshAll]);
 
-  // ---------------------------
-  // PULL-TO-REFRESH
-  // ---------------------------
   const [refreshing, setRefreshing] = useState(false);
 
   const onRefresh = useCallback(async () => {
@@ -423,7 +415,6 @@ const HomeScreen: FC = () => {
     }
   }, [refreshAll]);
 
-  // navigation
   const goProfile = useCallback(
     () => navigation.navigate("ProfileScreen" as any),
     [navigation],
@@ -441,7 +432,6 @@ const HomeScreen: FC = () => {
     [navigation],
   );
 
-  // modals
   const openDetails = useCallback((scan: PlantScanHome) => {
     setSelectedScan(scan);
     setDetailsOpen(true);
@@ -475,7 +465,6 @@ const HomeScreen: FC = () => {
 
   const firstName = displayName?.trim().split(/\s+/)[0];
 
-  // NO REDIRECT NOW
   const triggerSearch = useCallback(() => {
     if (search.trim().length === 0) {
       inputRef.current?.focus();
@@ -582,7 +571,6 @@ const HomeScreen: FC = () => {
       keyboardVerticalOffset={Platform.OS === "ios" ? 8 : 0}
     >
       <View style={styles.container}>
-        {/* Header */}
         <View style={styles.introUserContainer}>
           <View style={{ flex: 1, paddingRight: s(10) }}>
             <AppheaderText style={{ color: "white", fontSize: s(20) }}>
@@ -608,7 +596,6 @@ const HomeScreen: FC = () => {
           </TouchableOpacity>
         </View>
 
-        {/* Tap outside overlay (closes suggestions, doesn't block input) */}
         {showSuggest && (
           <Pressable
             style={styles.backdrop}
@@ -619,7 +606,6 @@ const HomeScreen: FC = () => {
           />
         )}
 
-        {/* Search input */}
         <View style={styles.inputContainer}>
           <View style={styles.searchBox}>
             <Pressable onPress={triggerSearch} hitSlop={12}>
@@ -645,7 +631,6 @@ const HomeScreen: FC = () => {
             />
           </View>
 
-          {/* Suggestions dropdown (scrollable + above everything) */}
           {showSuggest && (
             <View style={styles.suggestPanel}>
               {suggestLoading ? (
@@ -791,7 +776,6 @@ const HomeScreen: FC = () => {
             </Pressable>
           </View>
 
-          {/* Recent Health Assessments */}
           <SectionHeader title="Recent Health Assessments" styles={styles} />
 
           {loadingHealth ? (
@@ -826,7 +810,6 @@ const HomeScreen: FC = () => {
             />
           )}
 
-          {/* Last Identified */}
           <SectionHeader title="Last Identified" styles={styles} />
 
           {loadingScans ? (
@@ -848,7 +831,7 @@ const HomeScreen: FC = () => {
               data={recentScans}
               keyExtractor={(item) => item.id}
               showsHorizontalScrollIndicator={false}
-              contentContainerStyle={{ paddingHorizontal: s(16)}}
+              contentContainerStyle={{ paddingHorizontal: s(16) }}
               renderItem={renderRecent}
               extraData={refreshTick}
               ListEmptyComponent={
@@ -861,7 +844,6 @@ const HomeScreen: FC = () => {
             />
           )}
 
-          {/* DO NOT TOUCH BELOW */}
           <FlorinCard onPressChat={goChatbotTab} styles={styles} />
 
           <NearbyCard
@@ -878,21 +860,18 @@ const HomeScreen: FC = () => {
           />
         </ScrollView>
 
-        {/* PLANT MODAL */}
         <ResultDetailsModal
           visible={detailsOpen}
           onClose={closeDetails}
           scan={selectedScan as any}
         />
 
-        {/* HEALTH MODAL */}
         <HealthAssessmentDetailsModal
           visible={healthDetailsOpen}
           onClose={closeHealthDetails}
           doc={selectedHealth}
         />
 
-        {/* KB MODAL from suggestions */}
         <PlantKbDetailsModal
           visible={kbOpen}
           onClose={closeKbModal}
@@ -907,9 +886,6 @@ const HomeScreen: FC = () => {
 
 export default HomeScreen;
 
-// -----------------------------
-// Styles
-// -----------------------------
 const styles = StyleSheet.create({
   container: {
     flex: 1,
@@ -927,10 +903,9 @@ const styles = StyleSheet.create({
     paddingVertical: vs(14),
   },
 
-  // this closes suggestions when tapping outside
   backdrop: {
     position: "absolute",
-    top: vs(110), // start below header
+    top: vs(110),
     left: 0,
     right: 0,
     bottom: 0,
@@ -966,7 +941,6 @@ const styles = StyleSheet.create({
     margin: 0,
   },
 
-  // dropdown panel (higher than backdrop)
   suggestPanel: {
     marginTop: vs(8),
     backgroundColor: "white",
@@ -1082,6 +1056,18 @@ const styles = StyleSheet.create({
     padding: s(10),
     justifyContent: "center",
     gap: vs(6),
+  },
+
+  hCardTitle: {
+    fontFamily: "Poppins-Bold",
+    fontSize: s(14),
+    color: "#111",
+  },
+
+  hCardSub: {
+    fontFamily: "Poppins-Regular",
+    fontSize: s(11),
+    color: "#666",
   },
 
   diseasePill: {

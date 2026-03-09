@@ -60,6 +60,28 @@ function normalizeProbability(raw: any): number | null {
 }
 
 /**
+ * Detect if a plant scan is NOT a plant.
+ * Rule kept aligned with ScanningScreen:
+ * - explicit binary false => not a plant
+ * - OR probability < 10% => not a plant
+ */
+function isNotPlantScan(scan: any): boolean {
+  const binary =
+    scan?.isPlant?.binary ??
+    scan?.response?.result?.is_plant?.binary ??
+    scan?.result?.is_plant?.binary ??
+    null;
+
+  const prob =
+    normalizeProbability(scan?.isPlant?.probability) ??
+    normalizeProbability(scan?.response?.result?.is_plant?.probability) ??
+    normalizeProbability(scan?.result?.is_plant?.probability) ??
+    normalizeProbability(scan?.probability);
+
+  return binary === false || (typeof prob === "number" && prob < 0.1);
+}
+
+/**
  * SAME thresholds + colors (used for pill)
  */
 const getConfidence = (p?: number | null) => {
@@ -570,6 +592,8 @@ const MyGardenScreen: FC = () => {
                 deletingKey ===
                 (activeTab === "posted" ? scan._postKey : scan.id);
 
+              const notPlant = isNotPlantScan(scan);
+
               const topSuggestionProb = normalizeProbability(
                 (scan as any)?.topSuggestion?.probability,
               );
@@ -578,14 +602,24 @@ const MyGardenScreen: FC = () => {
               );
               const rootProb = normalizeProbability((scan as any)?.probability);
 
-              const finalProb = topSuggestionProb ?? isPlantProb ?? rootProb;
+              const finalProb = notPlant
+                ? (isPlantProb ?? rootProb)
+                : (topSuggestionProb ?? isPlantProb ?? rootProb);
+
               const confidence = getConfidence(finalProb);
+
+              const displayTitle = notPlant
+                ? "Not a Plant"
+                : scan.topSuggestion?.name || "Unknown Plant";
 
               return (
                 <TouchableOpacity
                   activeOpacity={0.85}
                   onPress={() => openDetails(scan)}
-                  style={styles.cardContainer}
+                  style={[
+                    styles.cardContainer,
+                    notPlant && styles.cardContainerNotPlant,
+                  ]}
                 >
                   {/* Plants: percent-only badge */}
                   {confidence && (
@@ -644,22 +678,47 @@ const MyGardenScreen: FC = () => {
                   )}
 
                   <View style={styles.imageWrapper}>
-                    <Image
-                      source={{ uri: scan.imageUrls?.[0] }}
-                      style={styles.cardImage}
-                      resizeMode="cover"
-                    />
+                    {scan.imageUrls?.[0] ? (
+                      <Image
+                        source={{ uri: scan.imageUrls?.[0] }}
+                        style={styles.cardImage}
+                        resizeMode="cover"
+                      />
+                    ) : (
+                      <View
+                        style={[
+                          styles.cardImage,
+                          styles.noImageFallback,
+                          notPlant && styles.noImageFallbackNotPlant,
+                        ]}
+                      >
+                        <Ionicons
+                          name={notPlant ? "alert-circle-outline" : "image"}
+                          size={28}
+                          color={notPlant ? "#C62828" : "#999"}
+                        />
+                      </View>
+                    )}
                   </View>
 
                   <View style={{ padding: 8, overflow: "hidden" }}>
                     <AppheaderText
                       style={[
                         styles.cardTitle,
-                        { fontFamily: "Poppins-ExtraBoldItalic" },
+                        notPlant
+                          ? styles.cardTitleNotPlant
+                          : { fontFamily: "Poppins-ExtraBoldItalic" },
                       ]}
+                      numberOfLines={1}
                     >
-                      {scan.topSuggestion?.name || "Unknown Plant"}
+                      {displayTitle}
                     </AppheaderText>
+
+                    {notPlant && (
+                      <Text style={styles.notPlantSubText} numberOfLines={2}>
+                        This scan does not appear to be a plant.
+                      </Text>
+                    )}
                   </View>
                 </TouchableOpacity>
               );
@@ -772,7 +831,6 @@ const MyGardenScreen: FC = () => {
                   </View>
 
                   <View style={styles.healthMeta}>
-                    {/* Dynamic grammar: Disease vs Diseases */}
                     <View
                       style={[
                         styles.diseasePill,
@@ -954,6 +1012,11 @@ const styles = StyleSheet.create({
     marginHorizontal: s(6),
   },
 
+  cardContainerNotPlant: {
+    borderColor: "#FFCDD2",
+    backgroundColor: "#FFF8F8",
+  },
+
   confidenceBadge: {
     position: "absolute",
     zIndex: 11,
@@ -987,10 +1050,35 @@ const styles = StyleSheet.create({
   imageWrapper: { width: "100%", height: "70%" },
   cardImage: { width: "100%", height: "100%" },
 
+  noImageFallback: {
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "#F3F4F6",
+  },
+
+  noImageFallbackNotPlant: {
+    backgroundColor: "#FFEBEE",
+  },
+
   cardTitle: {
     fontSize: s(14),
     textAlign: "center",
     fontFamily: "Poppins-ExtraBoldItalic",
+  },
+
+  cardTitleNotPlant: {
+    fontSize: s(14),
+    textAlign: "center",
+    fontFamily: "Poppins-Bold",
+    color: "#C62828",
+  },
+
+  notPlantSubText: {
+    marginTop: vs(2),
+    textAlign: "center",
+    fontFamily: "Poppins-Regular",
+    fontSize: s(10),
+    color: "#7A7A7A",
   },
 
   healthMeta: {
