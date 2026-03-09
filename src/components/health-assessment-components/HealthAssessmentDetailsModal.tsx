@@ -41,6 +41,23 @@ function normalizeProbability(raw: any): number | null {
   return Math.max(0, Math.min(1, normalized));
 }
 
+/** Detect if health scan is not a plant */
+function isNotPlantHealthScan(doc: any): boolean {
+  const binary =
+    doc?.isPlantBinary ??
+    doc?.response?.result?.is_plant?.binary ??
+    doc?.result?.is_plant?.binary ??
+    null;
+
+  const prob =
+    normalizeProbability(doc?.isPlantProbability) ??
+    normalizeProbability(doc?.response?.result?.is_plant?.probability) ??
+    normalizeProbability(doc?.result?.is_plant?.probability) ??
+    normalizeProbability(doc?.probability);
+
+  return binary === false || (typeof prob === "number" && prob < 0.1);
+}
+
 /** SAME thresholds + colors as your app */
 function getConfidence(p?: number | null) {
   if (typeof p !== "number") return null;
@@ -78,9 +95,11 @@ function getConfidence(p?: number | null) {
   };
 }
 
-/** Alert palette for the big title area (copied from ResultScreen) */
-function getHealthPalette(isHealthy: boolean | null) {
-  if (isHealthy === true) {
+/** Alert palette for the big title area */
+function getHealthPalette(
+  state: "healthy" | "unhealthy" | "not_plant" | "unknown",
+) {
+  if (state === "healthy") {
     return {
       accent: "#2E7D32",
       softBg: "#E8F5E9",
@@ -89,7 +108,15 @@ function getHealthPalette(isHealthy: boolean | null) {
     };
   }
 
-  // unhealthy / unknown -> alert red (still friendly)
+  if (state === "not_plant") {
+    return {
+      accent: "#C62828",
+      softBg: "#FFEBEE",
+      border: "#FFCDD2",
+      icon: "ban-outline" as const,
+    };
+  }
+
   return {
     accent: "#C62828",
     softBg: "#FFEBEE",
@@ -124,7 +151,6 @@ const DiseaseCard: FC<{ d: PlantIdDiseaseSuggestion; index: number }> = ({
   const prob = normalizeProbability(d.probability) ?? 0;
   const conf = getConfidence(prob);
 
-  // pill must be red if LOW
   const pillBg = conf?.label === "Low" ? "#FFEBEE" : (conf?.bg ?? "#f3f4f6");
   const pillBorder =
     conf?.label === "Low" ? "#FFCDD2" : (conf?.border ?? "#e5e7eb");
@@ -210,7 +236,6 @@ const HealthAssessmentDetailsModal: FC<Props> = ({
   useEffect(() => {
     if (!visible) return;
     if (doc) return;
-
     if (!uid || !scanId) return;
 
     (async () => {
@@ -228,26 +253,54 @@ const HealthAssessmentDetailsModal: FC<Props> = ({
   }, [visible, doc, uid, scanId]);
 
   const images = useMemo(() => data?.imageUrls ?? [], [data]);
-  const isHealthy = data?.isHealthyBinary ?? null;
+  const notPlant = useMemo(() => isNotPlantHealthScan(data), [data]);
 
-  const healthPalette = useMemo(() => getHealthPalette(isHealthy), [isHealthy]);
+  const isHealthy = useMemo(() => {
+    if (!data || notPlant) return null;
+    return data?.isHealthyBinary ?? null;
+  }, [data, notPlant]);
+
+  const healthState = useMemo(() => {
+    if (notPlant) return "not_plant" as const;
+    if (isHealthy === true) return "healthy" as const;
+    if (isHealthy === false) return "unhealthy" as const;
+    return "unknown" as const;
+  }, [notPlant, isHealthy]);
+
+  const healthPalette = useMemo(
+    () => getHealthPalette(healthState),
+    [healthState],
+  );
 
   const confidenceProb = useMemo(() => {
     if (!data) return null;
 
+    if (notPlant) {
+      return (
+        normalizeProbability(data.isPlantProbability) ??
+        normalizeProbability(
+          (data as any)?.response?.result?.is_plant?.probability,
+        ) ??
+        normalizeProbability((data as any)?.probability)
+      );
+    }
+
     if (data.isHealthyBinary === true) {
       return normalizeProbability(data.isHealthyProbability);
     }
+
     if (data.isHealthyBinary === false) {
       return normalizeProbability(data.topDisease?.probability);
     }
+
     return normalizeProbability(data.isPlantProbability);
-  }, [data]);
+  }, [data, notPlant]);
 
   const confidence = useMemo(
     () => getConfidence(confidenceProb),
     [confidenceProb],
   );
+
   const isLowConfidence = confidence?.label === "Low";
 
   return (
@@ -292,7 +345,6 @@ const HealthAssessmentDetailsModal: FC<Props> = ({
                 <ResultImageCarousel images={images} />
               </View>
 
-              {/* ✅ HEADER redesigned to match HealthAssessmentResultScreen */}
               <View style={styles.titleRow}>
                 <View
                   style={[
@@ -320,20 +372,23 @@ const HealthAssessmentDetailsModal: FC<Props> = ({
                     <AppheaderText
                       style={[styles.title, { color: healthPalette.accent }]}
                     >
-                      {isHealthy === true
-                        ? "Plant looks healthy"
-                        : "Plant may be unhealthy"}
+                      {notPlant
+                        ? "Not a Plant"
+                        : isHealthy === true
+                          ? "Plant looks healthy"
+                          : "Plant may be unhealthy"}
                     </AppheaderText>
 
                     <AppText style={styles.subTitle}>
-                      {isHealthy === true
-                        ? "No major disease signals detected."
-                        : "This looks like an issue—check the results below."}
+                      {notPlant
+                        ? "This scanned image does not appear to be a plant."
+                        : isHealthy === true
+                          ? "No major disease signals detected."
+                          : "This looks like an issue—check the results below."}
                     </AppText>
                   </View>
                 </View>
 
-                {/* Confidence badge (same as result screen) */}
                 {confidence && (
                   <View
                     style={[
@@ -350,7 +405,9 @@ const HealthAssessmentDetailsModal: FC<Props> = ({
                         { color: confidence.color },
                       ]}
                     >
-                      Confidence: {confidence.label}
+                      {notPlant
+                        ? "Plant Confidence"
+                        : `Confidence: ${confidence.label}`}
                     </Text>
                     <View style={styles.confidenceDivider} />
                     <Text
@@ -364,7 +421,21 @@ const HealthAssessmentDetailsModal: FC<Props> = ({
                   </View>
                 )}
 
-                {/* Low confidence warning */}
+                {notPlant && (
+                  <View style={styles.notPlantWarn}>
+                    <Ionicons
+                      name="alert-circle-outline"
+                      size={18}
+                      color="#C62828"
+                    />
+                    <Text style={styles.notPlantWarnText}>
+                      This scanned image does not appear to be a plant. Please
+                      try again using a clearer plant photo with visible leaves,
+                      stem, bark, or the whole plant.
+                    </Text>
+                  </View>
+                )}
+
                 {isLowConfidence && (
                   <View style={styles.lowConfidenceWarn}>
                     <Ionicons
@@ -373,15 +444,15 @@ const HealthAssessmentDetailsModal: FC<Props> = ({
                       color="#C62828"
                     />
                     <Text style={styles.lowConfidenceWarnText}>
-                      Low confidence detected. Try scanning again with brighter
-                      lighting, a closer shot, and focus on the affected area
-                      (leaf spots, yellowing, mold, pests). 📸
+                      {notPlant
+                        ? "This scan has very low plant confidence. Try scanning again with a clearer plant photo under brighter lighting."
+                        : "Low confidence detected. Try scanning again with brighter lighting, a closer shot, and focus on the affected area (leaf spots, yellowing, mold, pests). 📸"}
                     </Text>
                   </View>
                 )}
               </View>
 
-              {!!data.questionText && isHealthy === false && (
+              {!!data.questionText && isHealthy === false && !notPlant && (
                 <View style={styles.questionBox}>
                   <Ionicons
                     name="help-circle-outline"
@@ -392,7 +463,18 @@ const HealthAssessmentDetailsModal: FC<Props> = ({
                 </View>
               )}
 
-              {isHealthy === true ? (
+              {notPlant ? (
+                <View style={{ marginTop: s(10), marginHorizontal: s(10) }}>
+                  <AppText style={styles.sectionLabel}>Result</AppText>
+                  <View style={styles.grayBox}>
+                    <AppText style={{ textAlign: "justify" }}>
+                      We could not identify this scan as a plant. To improve the
+                      result, retake the photo with better lighting, less blur,
+                      and make sure the plant is the main subject in the image.
+                    </AppText>
+                  </View>
+                </View>
+              ) : isHealthy === true ? (
                 <View style={{ marginTop: s(10), marginHorizontal: s(10) }}>
                   <View style={styles.grayBox}>
                     <AppText style={{ textAlign: "justify" }}>
@@ -483,7 +565,6 @@ const styles = StyleSheet.create({
     color: "#666",
   },
 
-  // ✅ same layout as ResultScreen
   titleRow: {
     marginTop: s(12),
     paddingHorizontal: s(10),
@@ -534,6 +615,27 @@ const styles = StyleSheet.create({
   confidenceLabel: { fontFamily: "Poppins-Bold", fontSize: 12 },
   confidenceDivider: { width: 1, height: 14, backgroundColor: "#00000022" },
   confidencePercent: { fontFamily: "Poppins-Bold", fontSize: 13 },
+
+  notPlantWarn: {
+    marginTop: s(8),
+    marginHorizontal: s(10),
+    backgroundColor: "#FFEBEE",
+    borderWidth: 1,
+    borderColor: "#FFCDD2",
+    borderRadius: 12,
+    paddingVertical: vs(10),
+    paddingHorizontal: s(10),
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: 8,
+  },
+  notPlantWarnText: {
+    flex: 1,
+    color: "#C62828",
+    fontFamily: "Poppins-Medium",
+    fontSize: s(12),
+    lineHeight: 16,
+  },
 
   lowConfidenceWarn: {
     marginTop: s(8),

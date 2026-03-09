@@ -82,6 +82,28 @@ function isNotPlantScan(scan: any): boolean {
 }
 
 /**
+ * Detect if a health assessment scan is NOT a plant.
+ * Same rule:
+ * - explicit binary false => not a plant
+ * - OR probability < 10% => not a plant
+ */
+function isNotPlantHealthScan(doc: any): boolean {
+  const binary =
+    doc?.isPlantBinary ??
+    doc?.response?.result?.is_plant?.binary ??
+    doc?.result?.is_plant?.binary ??
+    null;
+
+  const prob =
+    normalizeProbability(doc?.isPlantProbability) ??
+    normalizeProbability(doc?.response?.result?.is_plant?.probability) ??
+    normalizeProbability(doc?.result?.is_plant?.probability) ??
+    normalizeProbability(doc?.probability);
+
+  return binary === false || (typeof prob === "number" && prob < 0.1);
+}
+
+/**
  * SAME thresholds + colors (used for pill)
  */
 const getConfidence = (p?: number | null) => {
@@ -122,12 +144,22 @@ const getConfidence = (p?: number | null) => {
 
 /**
  * Extract HEALTH confidence SAME LOGIC as HealthAssessment modal/result:
+ * - if not plant => use is_plant probability
  * - if healthy => use is_healthy.probability
  * - if unhealthy => use top disease probability
  * - else fallback is_plant.probability
  */
 function getHealthConfidenceProb(doc: HealthAssessmentDoc): number | null {
   const res = (doc as any)?.response?.result;
+  const notPlant = isNotPlantHealthScan(doc);
+
+  if (notPlant) {
+    return (
+      normalizeProbability((doc as any)?.isPlantProbability) ??
+      normalizeProbability(res?.is_plant?.probability) ??
+      normalizeProbability((doc as any)?.probability)
+    );
+  }
 
   const isHealthyBinary =
     typeof res?.is_healthy?.binary === "boolean" ? res.is_healthy.binary : null;
@@ -198,13 +230,18 @@ function getTopDiseaseName(doc: HealthAssessmentDoc): string | null {
 
 /**
  * Dynamic grammar:
+ * - If not plant -> "Not a Plant"
+ * - If healthy -> "Healthy"
  * - If 1 suggestion -> "Disease: <name>"
  * - If 2+ -> "Diseases: <name>"
- *
- * Healthy stays "Healthy"
  */
 function getHealthCardLabel(doc: HealthAssessmentDoc) {
   const res = (doc as any)?.response?.result;
+  const notPlant = isNotPlantHealthScan(doc);
+
+  if (notPlant) {
+    return { text: "Not a Plant", tone: "not_plant" as const };
+  }
 
   const isHealthyBinary =
     typeof res?.is_healthy?.binary === "boolean" ? res.is_healthy.binary : null;
@@ -752,14 +789,9 @@ const MyGardenScreen: FC = () => {
             renderItem={({ item }) => {
               const isDeleting = deletingKey === item.id;
 
+              const notPlant = isNotPlantHealthScan(item);
               const badge = getHealthConfidenceBadge(item);
               const label = getHealthCardLabel(item);
-
-              const title =
-                (item as any)?.title ??
-                (item as any)?.response?.result?.disease?.suggestions?.[0]
-                  ?.name ??
-                "Health Assessment";
 
               const thumb =
                 (item as any)?.imageUrls?.[0] ??
@@ -770,9 +802,12 @@ const MyGardenScreen: FC = () => {
                 <TouchableOpacity
                   activeOpacity={0.85}
                   onPress={() => openHealthDetails(item)}
-                  style={styles.cardContainer}
+                  style={[
+                    styles.cardContainer,
+                    notPlant && styles.cardContainerNotPlant,
+                  ]}
                 >
-                  {/* Health: percent-only badge (accurate like modal) */}
+                  {/* Health: percent-only badge */}
                   {badge && (
                     <View
                       style={[
@@ -822,10 +857,15 @@ const MyGardenScreen: FC = () => {
                       <View
                         style={[
                           styles.cardImage,
-                          { alignItems: "center", justifyContent: "center" },
+                          styles.noImageFallback,
+                          notPlant && styles.noImageFallbackNotPlant,
                         ]}
                       >
-                        <Ionicons name="image" size={28} color="#999" />
+                        <Ionicons
+                          name={notPlant ? "alert-circle-outline" : "image"}
+                          size={28}
+                          color={notPlant ? "#C62828" : "#999"}
+                        />
                       </View>
                     )}
                   </View>
@@ -835,6 +875,8 @@ const MyGardenScreen: FC = () => {
                       style={[
                         styles.diseasePill,
                         label.tone === "healthy" && styles.diseasePillHealthy,
+                        label.tone === "not_plant" &&
+                          styles.diseasePillNotPlant,
                       ]}
                     >
                       <Text
@@ -842,12 +884,20 @@ const MyGardenScreen: FC = () => {
                           styles.diseasePillText,
                           label.tone === "healthy" &&
                             styles.diseasePillTextHealthy,
+                          label.tone === "not_plant" &&
+                            styles.diseasePillTextNotPlant,
                         ]}
                         numberOfLines={1}
                       >
                         {label.text}
                       </Text>
                     </View>
+
+                    {notPlant && (
+                      <Text style={styles.notPlantSubText} numberOfLines={2}>
+                        This scan does not appear to be a plant.
+                      </Text>
+                    )}
                   </View>
                 </TouchableOpacity>
               );
@@ -1110,6 +1160,14 @@ const styles = StyleSheet.create({
   },
   diseasePillTextHealthy: {
     color: "#2E7D32",
+  },
+
+  diseasePillNotPlant: {
+    backgroundColor: "#FFEBEE",
+    borderColor: "#FFCDD2",
+  },
+  diseasePillTextNotPlant: {
+    color: "#C62828",
   },
 
   emptyBox: { padding: s(18), alignItems: "center" },

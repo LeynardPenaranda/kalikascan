@@ -105,6 +105,22 @@ function isNotPlantScan(scan: any): boolean {
   return binary === false || (typeof prob === "number" && prob < 0.1);
 }
 
+function isNotPlantHealthScan(doc: any): boolean {
+  const binary =
+    doc?.isPlantBinary ??
+    doc?.response?.result?.is_plant?.binary ??
+    doc?.result?.is_plant?.binary ??
+    null;
+
+  const prob =
+    normalizeProbability(doc?.isPlantProbability) ??
+    normalizeProbability(doc?.response?.result?.is_plant?.probability) ??
+    normalizeProbability(doc?.result?.is_plant?.probability) ??
+    normalizeProbability(doc?.probability);
+
+  return binary === false || (typeof prob === "number" && prob < 0.1);
+}
+
 /**
  * SAME thresholds + colors (consistent badge)
  */
@@ -171,21 +187,44 @@ function getTopDiseaseName(doc: HealthAssessmentDoc): string | null {
 
 /**
  * Accuracy:
+ * - Not plant => use plant confidence
  * - Healthy => use isHealthyProbability
  * - Unhealthy => topDisease.probability
  * - Else => isPlantProbability
  */
 function getHealthAccuracyProb(doc: HealthAssessmentDoc): number | null {
+  if (isNotPlantHealthScan(doc)) {
+    return (
+      normalizeProbability(doc.isPlantProbability) ??
+      normalizeProbability(
+        (doc as any)?.response?.result?.is_plant?.probability,
+      ) ??
+      normalizeProbability((doc as any)?.probability)
+    );
+  }
+
   if (doc.isHealthyBinary === true) {
     return normalizeProbability(doc.isHealthyProbability);
   }
+
   if (doc.isHealthyBinary === false) {
     return normalizeProbability(doc.topDisease?.probability);
   }
-  return normalizeProbability(doc.isPlantProbability);
+
+  return (
+    normalizeProbability(doc.isPlantProbability) ??
+    normalizeProbability(
+      (doc as any)?.response?.result?.is_plant?.probability,
+    ) ??
+    normalizeProbability((doc as any)?.probability)
+  );
 }
 
 function getHealthCardLabel(doc: HealthAssessmentDoc) {
+  if (isNotPlantHealthScan(doc)) {
+    return { text: "Not a Plant", tone: "not_plant" as const };
+  }
+
   if (doc.isHealthyBinary === true) {
     return { text: "Healthy", tone: "healthy" as const };
   }
@@ -475,6 +514,7 @@ const HomeScreen: FC = () => {
 
   const renderHealth = useCallback(
     ({ item }: { item: HealthAssessmentDoc }) => {
+      const notPlant = isNotPlantHealthScan(item);
       const accuracyProb = getHealthAccuracyProb(item);
       const confidence = getConfidence(accuracyProb);
       const label = getHealthCardLabel(item);
@@ -484,7 +524,7 @@ const HomeScreen: FC = () => {
         <TouchableOpacity
           activeOpacity={0.85}
           onPress={() => openHealthDetails(item)}
-          style={styles.hCard}
+          style={[styles.hCard, notPlant && styles.hCardNotPlant]}
         >
           <View style={styles.hCardImageWrap}>
             {thumb ? (
@@ -493,10 +533,15 @@ const HomeScreen: FC = () => {
               <View
                 style={[
                   styles.hCardImage,
-                  { alignItems: "center", justifyContent: "center" },
+                  styles.hCardImageFallback,
+                  notPlant && styles.hCardImageFallbackNotPlant,
                 ]}
               >
-                <Ionicons name="image-outline" size={26} color="#999" />
+                <Ionicons
+                  name={notPlant ? "alert-circle-outline" : "image-outline"}
+                  size={26}
+                  color={notPlant ? "#C62828" : "#999"}
+                />
               </View>
             )}
           </View>
@@ -506,12 +551,14 @@ const HomeScreen: FC = () => {
               style={[
                 styles.diseasePill,
                 label.tone === "healthy" && styles.diseasePillHealthy,
+                label.tone === "not_plant" && styles.diseasePillNotPlant,
               ]}
             >
               <Text
                 style={[
                   styles.diseasePillText,
                   label.tone === "healthy" && styles.diseasePillTextHealthy,
+                  label.tone === "not_plant" && styles.diseasePillTextNotPlant,
                 ]}
                 numberOfLines={1}
               >
@@ -534,6 +581,12 @@ const HomeScreen: FC = () => {
                   {confidence.percent}%
                 </Text>
               </View>
+            )}
+
+            {notPlant && (
+              <Text style={styles.hCardNotPlantSubText} numberOfLines={2}>
+                This scan does not appear to be a plant.
+              </Text>
             )}
           </View>
         </TouchableOpacity>
@@ -1042,15 +1095,33 @@ const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: 3 },
     elevation: 2,
   },
+
+  hCardNotPlant: {
+    borderColor: "#FFCDD2",
+    backgroundColor: "#FFF8F8",
+  },
+
   hCardImageWrap: {
     width: s(90),
     height: "100%",
     backgroundColor: "#EEE",
   },
+
   hCardImage: {
     width: "100%",
     height: "100%",
   },
+
+  hCardImageFallback: {
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "#F3F4F6",
+  },
+
+  hCardImageFallbackNotPlant: {
+    backgroundColor: "#FFEBEE",
+  },
+
   hCardInfo: {
     flex: 1,
     padding: s(10),
@@ -1080,17 +1151,29 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: "#E5E7EB",
   },
+
   diseasePillText: {
     fontFamily: "Poppins-Bold",
     fontSize: s(11),
     color: "#374151",
   },
+
   diseasePillHealthy: {
     backgroundColor: "#E8F5E9",
     borderColor: "#C8E6C9",
   },
+
   diseasePillTextHealthy: {
     color: "#2E7D32",
+  },
+
+  diseasePillNotPlant: {
+    backgroundColor: "#FFEBEE",
+    borderColor: "#FFCDD2",
+  },
+
+  diseasePillTextNotPlant: {
+    color: "#C62828",
   },
 
   confBadge: {
@@ -1099,15 +1182,24 @@ const styles = StyleSheet.create({
     paddingVertical: vs(4),
     borderRadius: s(999),
   },
+
   confText: {
     fontFamily: "Poppins-Medium",
     fontSize: s(11),
+  },
+
+  hCardNotPlantSubText: {
+    marginTop: vs(2),
+    fontFamily: "Poppins-Regular",
+    fontSize: s(10),
+    color: "#7A7A7A",
   },
 
   emptyWrap: {
     paddingHorizontal: s(16),
     paddingVertical: vs(18),
   },
+
   emptyText: {
     fontFamily: "Poppins-Regular",
     color: "#6E6E6E",
@@ -1138,11 +1230,13 @@ const styles = StyleSheet.create({
     fontSize: s(14),
     color: "#1B1B1B",
   },
+
   cardSubtitle: {
     fontFamily: "Poppins-Regular",
     fontSize: s(12),
     color: "#6E6E6E",
   },
+
   bold: {
     fontFamily: "Poppins-SemiBold",
     color: "#1B1BB1B",
@@ -1154,6 +1248,7 @@ const styles = StyleSheet.create({
     gap: s(12),
     marginBottom: vs(12),
   },
+
   florinImg: {
     width: vs(46),
     height: vs(46),
@@ -1174,6 +1269,7 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     gap: s(8),
   },
+
   primaryBtnText: {
     fontFamily: "Poppins-SemiBold",
     color: AppColors.button,
@@ -1193,6 +1289,7 @@ const styles = StyleSheet.create({
     gap: s(8),
     marginTop: vs(12),
   },
+
   secondaryBtnText: {
     fontFamily: "Poppins-SemiBold",
     color: AppColors.button,
@@ -1204,11 +1301,13 @@ const styles = StyleSheet.create({
     alignItems: "center",
     marginTop: vs(6),
   },
+
   discoveryDot: {
     width: s(14),
     fontSize: s(16),
     color: "#2E7D32",
   },
+
   discoveryText: {
     fontFamily: "Poppins-Regular",
     fontSize: s(12),
