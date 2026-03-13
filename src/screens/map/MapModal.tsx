@@ -51,13 +51,43 @@ function normalizeProbability(raw: any): number | null {
   return Math.max(0, Math.min(1, normalized));
 }
 
-function getConfidence(p?: number | null) {
+const getConfidence = (p?: number | null) => {
   if (typeof p !== "number") return null;
 
-  if (p >= 0.85) return { label: "High", color: "#2E7D32", bg: "#E8F5E9" };
-  if (p >= 0.6) return { label: "Medium", color: "#F9A825", bg: "#FFF8E1" };
-  return { label: "Low", color: "#C62828", bg: "#FFEBEE" };
-}
+  const clamped = Math.max(0, Math.min(1, p));
+  const percent = Math.round(clamped * 100);
+
+  if (percent >= 70) {
+    return {
+      value: clamped,
+      percent,
+      label: "High",
+      color: "#2E7D32",
+      bg: "#E8F5E9",
+      border: "#C8E6C9",
+    };
+  }
+
+  if (percent >= 40) {
+    return {
+      value: clamped,
+      percent,
+      label: "Medium",
+      color: "#F9A825",
+      bg: "#FFF8E1",
+      border: "#FFECB3",
+    };
+  }
+
+  return {
+    value: clamped,
+    percent,
+    label: "Low",
+    color: "#C62828",
+    bg: "#FFEBEE",
+    border: "#FFCDD2",
+  };
+};
 
 const MapModal: FC<Props> = ({ visible, onClose, selectedPost }) => {
   const slideAnim = useRef(new Animated.Value(SCREEN_HEIGHT)).current;
