@@ -1,4 +1,4 @@
-import { StyleSheet } from "react-native";
+import { Platform, StyleSheet, useColorScheme } from "react-native";
 import { StatusBar } from "expo-status-bar";
 import {
   SafeAreaProvider,
@@ -14,13 +14,15 @@ import { useFonts } from "expo-font";
 import * as SplashScreen from "expo-splash-screen";
 import { useEffect } from "react";
 import { PersistGate } from "redux-persist/integration/react";
-import registerNNPushToken from "native-notify";
 import { setupNotificationsUI } from "./src/config/notifications";
 
 SplashScreen.preventAutoHideAsync();
 
 export default function App() {
-  registerNNPushToken(33429, "s7bde6bMTMDmIHrpD4dk7b");
+  const colorScheme = useColorScheme();
+  const statusBarStyle = colorScheme === "dark" ? "light" : "dark";
+  const rootBackground = colorScheme === "dark" ? "#111111" : "#ffffff";
+
   useEffect(() => {
     setupNotificationsUI();
   }, []);
@@ -47,10 +49,14 @@ export default function App() {
 
   return (
     <SafeAreaProvider>
-      <StatusBar style="dark" backgroundColor="#ffffff" />
+      <StatusBar
+        style={statusBarStyle}
+        translucent={Platform.OS === "android"}
+        backgroundColor={Platform.OS === "android" ? "transparent" : undefined}
+      />
       <Provider store={store}>
         <PersistGate persistor={persistor}>
-          <SafeAreaView style={styles.container}>
+          <SafeAreaView style={[styles.container, { backgroundColor: rootBackground }]}>
             <NavigationContainer>
               <AppFlashMessage />
               <MainAppStack />

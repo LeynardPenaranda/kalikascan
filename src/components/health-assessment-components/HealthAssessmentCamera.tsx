@@ -238,6 +238,11 @@ export default function HealthAssessmentCamera({
 
     const finalLocation = getFinalLocation();
     if (!finalLocation) {
+      if (servicesDisabled || permissionDenied) {
+        setShowLocationAlert(true);
+        return;
+      }
+
       Alert.alert(
         "Location not ready",
         "Please wait for GPS or choose an image from the gallery.",
@@ -414,13 +419,13 @@ export default function HealthAssessmentCamera({
 
       <ActionAlert
         visible={showLocationAlert}
-        title="Location needed for mapping"
-        description="To attach health scans to location, please enable location services in Settings.
-You can still scan, but location won’t be saved."
-        confirmText="Open Settings"
-        cancelText="Not now"
+        title="Turn on location"
+        description="For a better experience, please turn on device location and location accuracy. KalikaScan uses this to save where the health scan was captured and link it to the map."
+        confirmText="Turn on"
+        cancelText="No thanks"
         openSettings
         onCancel={() => setShowLocationAlert(false)}
+        onConfirm={() => setShowLocationAlert(false)}
       />
     </View>
   );

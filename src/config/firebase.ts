@@ -5,7 +5,7 @@ import {
   initializeAuth,
   getReactNativePersistence,
 } from "firebase/auth";
-import { getFirestore } from "firebase/firestore";
+import { initializeFirestore } from "firebase/firestore";
 
 // Optionally import the services that you want to use
 // import {...} from 'firebase/auth';
@@ -29,7 +29,9 @@ initializeAuth(app, {
   persistence: getReactNativePersistence(AsyncStorage),
 });
 const auth = getAuth(app);
-const db = getFirestore(app);
+const db = initializeFirestore(app, {
+  experimentalForceLongPolling: true,
+});
 export { auth, db };
 // For more information on how to access Firebase in your project,
 // see the Firebase documentation: https://firebase.google.com/docs/web/setup#access-firebase

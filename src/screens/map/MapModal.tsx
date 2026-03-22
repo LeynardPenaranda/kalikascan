@@ -283,6 +283,15 @@ const MapModal: FC<Props> = ({ visible, onClose, selectedPost }) => {
     return Array.isArray(list) ? list.filter((x) => typeof x === "string") : [];
   }, [topSuggestion]);
 
+  const taxonomyEntries = useMemo(() => {
+    const taxonomy = (topSuggestion as any)?.taxonomy;
+    if (!taxonomy || typeof taxonomy !== "object") return [];
+
+    return Object.entries(taxonomy).filter(
+      ([, value]) => value !== null && value !== undefined && String(value).trim(),
+    );
+  }, [topSuggestion]);
+
   const bestWatering = (topSuggestion as any)?.best_watering ?? null;
   const bestSoilType = (topSuggestion as any)?.best_soil_type ?? null;
   const bestLight = (topSuggestion as any)?.best_light_condition ?? null;
@@ -648,6 +657,25 @@ const MapModal: FC<Props> = ({ visible, onClose, selectedPost }) => {
                 </Text>
               </InfoDropdown>
 
+              <Text style={styles.label}>Taxonomy</Text>
+              <View style={styles.taxBox}>
+                {taxonomyEntries.length === 0 ? (
+                  <View style={styles.inlineBox}>
+                    <Text style={styles.inlineText}>No taxonomy available.</Text>
+                  </View>
+                ) : (
+                  taxonomyEntries.map(([key, value]) => (
+                    <View key={key} style={styles.taxRow}>
+                      <Text style={styles.dot}>•</Text>
+                      <Text style={styles.taxKey}>
+                        {key.charAt(0).toUpperCase() + key.slice(1)}:
+                      </Text>
+                      <Text style={styles.taxValue}>{String(value)}</Text>
+                    </View>
+                  ))
+                )}
+              </View>
+
               <Text style={styles.label}>Similar Images</Text>
               <SimilarImagesCarousel items={similarItems} />
 
@@ -857,6 +885,49 @@ const styles = StyleSheet.create({
     padding: 10,
     borderRadius: vs(10),
     marginTop: s(5),
+  },
+  taxBox: {
+    backgroundColor: "#E5E5E5",
+    marginTop: s(5),
+    marginBottom: s(4),
+    padding: s(12),
+    borderRadius: 12,
+  },
+  taxRow: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    marginBottom: 8,
+  },
+  dot: {
+    width: 16,
+    color: "#2E7D32",
+    fontSize: 18,
+    lineHeight: 20,
+  },
+  taxKey: {
+    width: 90,
+    fontFamily: "Poppins-Bold",
+    color: "#333",
+  },
+  taxValue: {
+    flex: 1,
+    color: "#333",
+  },
+  inlineBox: {
+    width: "100%",
+    paddingVertical: vs(14),
+    paddingHorizontal: s(10),
+    borderRadius: 12,
+    backgroundColor: "white",
+    borderWidth: 1,
+    borderColor: "#eaeaea",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  inlineText: {
+    fontFamily: "Poppins-Regular",
+    color: "#666",
+    textAlign: "center",
   },
 });
 

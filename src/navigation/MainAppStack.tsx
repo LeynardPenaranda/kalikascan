@@ -17,8 +17,7 @@ import HealthAssessmentScanningScreen from "../components/health-assessment-comp
 import type { AuthStackParamList } from "../types/navigation";
 import HealthAssessmentCameraScreen from "../screens/home/HealthAssessmentCameraScreen";
 
-//  ADD THIS
-import { ensureIndieRegistered } from "../notifications/nativeNotify";
+import { registerExpoPushToken } from "../config/notifications";
 import NotAPlantScreen from "../screens/NotAPlantScreen";
 
 const Stack = createStackNavigator<AuthStackParamList>();
@@ -32,19 +31,11 @@ export default function MainAppStack() {
       setUserData(user);
       setIsLoading(false);
 
-      //  REGISTER INDIE ID HERE (after login)
       if (user?.uid) {
         try {
-          await ensureIndieRegistered({
-            uid: user.uid,
-            appId: 33429,
-            appToken: "s7bde6bMTMDmIHrpD4dk7b",
-          });
+          await registerExpoPushToken(user.uid);
         } catch (e: any) {
-          console.log(
-            "[NativeNotify] ensureIndieRegistered failed:",
-            e?.message ?? e,
-          );
+          console.log("[notifications] registerExpoPushToken failed:", e?.message ?? e);
         }
       }
     });

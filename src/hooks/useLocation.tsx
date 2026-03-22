@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import * as Location from "expo-location";
-import { Alert, Linking } from "react-native";
+import { Alert, Linking, Platform } from "react-native";
 
 const useLocation = () => {
   const [latitude, setLatitude] = useState<number>(0);
@@ -24,29 +24,6 @@ const useLocation = () => {
     setServicesDisabled(false);
 
     try {
-      const servicesEnabled = await Location.hasServicesEnabledAsync();
-
-      if (!servicesEnabled) {
-        setServicesDisabled(true);
-        setErrorMsg("Location services are disabled.");
-
-        Alert.alert(
-          "Location turned off",
-          "Enable location to automatically pin where the plant was found. You can also continue without it.",
-          [
-            { text: "Open Settings", onPress: () => Linking.openSettings() },
-            {
-              text: "Not now",
-              style: "cancel",
-              onPress: skipLocation,
-            },
-          ],
-        );
-
-        setIsLoading(false);
-        return;
-      }
-
       const { status } = await Location.requestForegroundPermissionsAsync();
 
       if (status !== "granted") {
@@ -66,6 +43,28 @@ const useLocation = () => {
           ],
         );
 
+        setIsLoading(false);
+        return;
+      }
+
+      if (Platform.OS === "android") {
+        try {
+          await Location.enableNetworkProviderAsync();
+        } catch {
+          setServicesDisabled(true);
+          setErrorMsg("Location accuracy is turned off.");
+          skipLocation();
+          setIsLoading(false);
+          return;
+        }
+      }
+
+      const servicesEnabled = await Location.hasServicesEnabledAsync();
+
+      if (!servicesEnabled) {
+        setServicesDisabled(true);
+        setErrorMsg("Location services are disabled.");
+        skipLocation();
         setIsLoading(false);
         return;
       }

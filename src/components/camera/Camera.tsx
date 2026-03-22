@@ -183,6 +183,11 @@ export default function Camera({ setIsCameraOpen }: CameraProps) {
     const finalLocation = getFinalLocation();
 
     if (!finalLocation) {
+      if (servicesDisabled || permissionDenied) {
+        setShowLocationAlert(true);
+        return;
+      }
+
       Alert.alert(
         "Location not ready",
         "Please wait for GPS or choose an image instead.",
@@ -447,14 +452,13 @@ export default function Camera({ setIsCameraOpen }: CameraProps) {
         )}
         <ActionAlert
           visible={showLocationAlert}
-          title="Location needed for mapping"
-          description="To place this plant on the map, please enable location services in Settings.
-After turning it on, please reopen the app for the change to take effect.
-You can still scan the plant, but it won’t appear on the community map."
-          confirmText="Open Settings"
-          cancelText="Not now"
+          title="Turn on location"
+          description="For a better experience, please turn on device location and location accuracy. KalikaScan uses this to save where the plant was found and place scans on the community map."
+          confirmText="Turn on"
+          cancelText="No thanks"
           openSettings
           onCancel={() => setShowLocationAlert(false)}
+          onConfirm={() => setShowLocationAlert(false)}
         />
       </View>
     </>

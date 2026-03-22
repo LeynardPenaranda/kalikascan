@@ -163,10 +163,10 @@ const MapScreen: FC = () => {
         }
         message={
           servicesDisabled
-            ? "Location is currently turned off. Please enable it in your device settings, then reopen the app to continue using the map."
+            ? "Turn on device location and location accuracy to view your position on the map."
             : "This feature needs location access to show your position. Allow permission in Settings, then reopen the app to apply the changes."
         }
-        buttonText="Open Settings"
+        buttonText={servicesDisabled ? "Turn on location" : "Open Settings"}
         onRetry={retry}
       />
     );

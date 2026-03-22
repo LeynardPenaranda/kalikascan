@@ -1,6 +1,10 @@
-import { auth } from "../config/firebase";
+import { doc, getDoc } from "firebase/firestore";
 
-const BASE_URL = process.env.EXPO_PUBLIC_API_BASE_URL;
+import { db } from "../config/firebase";
+
+function isExpoPushToken(token: string) {
+  return /^ExponentPushToken\[[^\]]+\]$|^ExpoPushToken\[[^\]]+\]$/.test(token);
+}
 
 export async function sendIndiePush(params: {
   toUid: string;
@@ -8,20 +12,39 @@ export async function sendIndiePush(params: {
   message: string;
   pushData?: any;
 }) {
-  if (!BASE_URL) {
-    console.log("[notify] Missing EXPO_PUBLIC_API_BASE_URL");
+  if (!params.toUid) {
     return;
   }
 
-  const idToken = await auth.currentUser?.getIdToken();
-  if (!idToken) return;
+  try {
+    const userSnap = await getDoc(doc(db, "users", params.toUid));
+    if (!userSnap.exists()) {
+      console.log("[notify] Recipient user doc not found.");
+      return;
+    }
 
-  await fetch(`${BASE_URL}/api/notify/indie`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      authorization: `Bearer ${idToken}`,
-    },
-    body: JSON.stringify(params),
-  }).catch((e) => console.log("[notify] send failed:", e?.message ?? e));
+    const expoPushToken = (userSnap.data() as any)?.expoPushToken;
+    if (typeof expoPushToken !== "string" || !isExpoPushToken(expoPushToken)) {
+      console.log("[notify] Recipient has no valid Expo push token.");
+      return;
+    }
+
+    await fetch("https://exp.host/--/api/v2/push/send", {
+      method: "POST",
+      headers: {
+        Accept: "application/json",
+        "Accept-encoding": "gzip, deflate",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        to: expoPushToken,
+        title: params.title,
+        body: params.message,
+        data: params.pushData ?? {},
+        sound: "default",
+      }),
+    });
+  } catch (e: any) {
+    console.log("[notify] send failed:", e?.message ?? e);
+  }
 }

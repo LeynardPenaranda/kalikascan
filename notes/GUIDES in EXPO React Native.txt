@@ -1,0 +1,103 @@
+GUIDES in EXPO React Native
+
+NEW Map Key 
+AIzaSyD3b6hA7OWC4tWTPHDSWVa74mieIFxy3G8
+
+
+OLD Map key
+AIzaSyA4fr0M0_d11vu_BD1wTg4PeAV6GW-pMGs
+
+
+# START Metro
+$env:REACT_NATIVE_PACKAGER_HOSTNAME="192.168.101.10"
+npx expo start -c --dev-client --lan
+
+
+
+
+# Install Expo vector icons
+npx expo install @expo/vector-icons
+
+# Start Expo and clear cache
+npx expo start -c
+
+
+
+# Diagnose Expo project issues
+npx expo-doctor
+
+IMPORTANT — you still need to install react-native-worklets. Until you do, a preview/production build can crash on launch.
+
+npx expo install react-native-worklets
+
+# Check dependency compatibility with Expo SDK
+npx expo install --check
+
+# Build an Android APK (preview / testing)
+eas build --platform android --profile preview
+
+
+Google Map API Key
+AIzaSyA4fr0M0_d11vu_BD1wTg4PeAV6GW-pMGs
+
+
+
+How to Start Development Build (Live Coding Setup)
+
+Step 1: Build the Development APK
+
+eas build -p android --profile development
+
+
+
+npx expo prebuild
+
+
+Step 2: Start Metro Bundler (Live Mode)
+
+After installing the APK, start the development server:
+
+npx expo start --dev-client
+
+Do NOT use expo start
+
+Always use --dev-client
+
+
+
+
+Step 3: Open the App on Your Real Device
+
+Open the installed app (KalikaScan)
+
+It automatically connects to Metro
+
+Make sure:
+
+Phone and laptop are on the same Wi-Fi
+
+
+Step 4: Live Coding in VS Code 🎉
+
+Now you can:
+
+Edit code in VS Code
+
+Save the file
+
+Instantly see changes on your phone
+
+Examples:
+
+Change UI → updates instantly
+
+Fix logic → reloads automatically
+
+Modify styles → live refresh
+
+You can also:
+
+Press r in terminal → reload app
+
+Shake phone → open dev menu
+
